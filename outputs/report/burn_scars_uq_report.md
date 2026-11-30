@@ -334,8 +334,9 @@ U-Net **0.770** (best single: 0.752).
 
 ## 11. Extensions Beyond the Original Method
 
-Four additions that go beyond SHRUG-FM, all computed from the same cached
-model outputs as §7–10 (no retraining).
+Five additions that go beyond SHRUG-FM. Nothing was retrained: §11.1–11.3
+and §11.5 reuse the model outputs of §7–10, and §11.4 re-runs the same
+trained models on deliberately perturbed inputs.
 
 ### 11.1 Localized guarantees (burn scars)
 
@@ -415,7 +416,114 @@ chips, and both were evaluated on the same remaining West African chips.
   little data the overshoot may be sampling noise; repeated splits are
   needed to tell.
 
-### 11.4 Uncertainty Cards
+### 11.4 Robustness to sensor noise (both tasks)
+
+Every satellite measurement carries sensor noise, so the input itself is a
+source of uncertainty that none of the signals above measures directly. To
+test it, random noise was added independently to every pixel and spectral
+band of the test images, at five levels: from a standard deviation of
+0.002 in reflectance (roughly the noise of the Sentinel-2 sensor itself)
+up to 0.05 (a deliberate stress test, comparable to the reflectance of
+water in the infrared bands). All three trained models were re-run on the
+noisy images, each receiving exactly the same noise. The failure detector
+is the one fitted on clean data in §7 and §10 — it never sees noisy
+examples — mirroring a deployment in which data quality degrades without
+warning. Three questions were asked: does accuracy fall, does the failure
+detector still work, and is a chip's *sensitivity* to noise itself a useful
+warning signal?
+
+**Accuracy under noise** (pooled F1; burn scars on 263 test chips, floods
+on 45):
+
+| Noise level | Burn scars (SSL4EO) | Floods (Prithvi) | Floods (U-Net) |
+|---|---|---|---|
+| none | 0.761 | 0.908 | 0.903 |
+| 0.002 (sensor level) | 0.761 | 0.909 | 0.903 |
+| 0.01 | 0.763 | 0.906 | 0.903 |
+| 0.02 | 0.768 | 0.896 | 0.902 |
+| 0.05 (stress test) | 0.783 | 0.845 | 0.899 |
+| *pixels changing label at 0.002 / 0.05* | *0.05% / 1.7%* | *0.07% / 4.0%* | *0.04% / 0.9%* |
+
+- **Noise at the sensor's own level is negligible** for all three models:
+  fewer than one pixel in a thousand changes its predicted label. For these
+  products, random sensor noise is not a material source of uncertainty.
+- **Under stress, robustness depends on the model.** Prithvi starts missing
+  water: recall falls from 0.90 to 0.75, the mapped water area shrinks from
+  99% to 78% of the true area, and the share of failed chips rises from 36%
+  to 58%. The U-Net, trained on this dataset at full resolution, is
+  essentially unaffected.
+- **The burn-scar model's rising F1 is not a benefit of noise.** Noise makes
+  the model mark more pixels as burned (mapped area rises from 69% to 78%
+  of the true area; recall 0.64 → 0.70, precision 0.93 → 0.89), which
+  partly offsets its systematic under-prediction of burned area (§11.2).
+  It is an existing bias interacting with the perturbation, not robustness.
+  Two other factors damp the effect for this model: the images are
+  downsampled before prediction (§12.5), which averages part of the noise
+  away, and dark pixels whose noisy value would be negative are set to
+  zero, which slightly brightens the darkest bands.
+
+**The failure detector under noise (Prithvi)** — the only model whose
+failures actually change:
+
+| Noise level | Share of chips failing | Mean predicted risk | Fused AURC | Random AURC |
+|---|---|---|---|---|
+| none | 0.36 | 0.29 | 0.220 | 0.360 |
+| 0.01 | 0.36 | 0.29 | 0.225 | 0.360 |
+| 0.02 | 0.36 | 0.34 | 0.237 | 0.360 |
+| 0.05 | 0.58 | 0.58 | 0.416 | 0.553 |
+
+- **The detector degrades gracefully.** Though fitted only on clean data, it
+  beats random at every noise level, and its *average* predicted risk rises
+  in step with the actual failure rate (from 0.29 to 0.58 while failures
+  rise from 0.36 to 0.58).
+- **The embedding-familiarity signal reacts as intended here.** Noisy
+  inputs are judged less familiar — the distance to the nearest training
+  cluster grows by 38% at the highest noise level — the one setting in this
+  report where this signal clearly flags a genuine shift in the input.
+  Predictive entropy also rises (0.31 → 0.46).
+- **Ranking within the degraded set weakens.** Relative to random, the
+  fused AURC goes from 61% of the random value to 75%, and which chips lose
+  the most accuracy is only weakly related to which chips gain the most
+  predicted risk (rank correlation 0.30).
+- For the burn-scar model and the U-Net, whose predictions barely change,
+  the detector's performance is unchanged (fused AURC 0.096 → 0.092 and
+  0.114 → 0.113).
+
+**Noise sensitivity as a warning signal.** For every chip, the average
+change in predicted probability under five independent noise draws (level
+0.01) was used as a candidate input-level uncertainty signal, on clean test
+data:
+
+| AURC (lower is better) | Burn scars | Floods (Prithvi) | Floods (U-Net) |
+|---|---|---|---|
+| Noise sensitivity alone | 0.295 | 0.546 | 0.409 |
+| Random | 0.302 | 0.360 | 0.359 |
+| Fused, without noise sensitivity | 0.096 | 0.220 | 0.114 |
+| Fused, with noise sensitivity | 0.096 | 0.189 | 0.135 |
+
+- **On its own the signal does not identify failures**: it is no better
+  than random for burn scars and *worse* than random for floods. For floods
+  the relationship is inverted for a simple reason: predictions change most
+  where there is a lot of water edge to perturb, whereas the failure-prone
+  chips are the near-empty ones (§10.4), where there is nothing to change.
+- **Adding it to the fused detector is inconsistent**: no effect for burn
+  scars, an improvement for Prithvi, a deterioration for the U-Net. With 45
+  flood chips (16 failures) these differences are within sampling noise
+  (§12.8), and the Prithvi gain more plausibly reflects the signal acting
+  as a proxy for how much water a chip contains than for how reliable the
+  prediction is.
+- The measurement itself is stable (varying by 1–12% between noise draws),
+  so the negative result is not a matter of noisy estimation.
+
+Taken together: random sensor noise at realistic levels does not threaten
+these maps, and sensitivity to it is not a useful per-chip warning signal,
+so it is not added to the default fused detector. The perturbation test is
+valuable instead as a **stress test**: it exposed a model-specific weakness
+(Prithvi loses water under heavy noise; the U-Net does not) that clean test
+data could not reveal, and showed that the failure detector degrades
+gracefully rather than abruptly when input quality drops.
+
+### 11.5 Uncertainty Cards
 
 To make these results usable outside a technical report, each experiment
 is summarised in a one-page **Uncertainty Card**
@@ -602,8 +710,18 @@ cross-checked against an official reference implementation.
   36. Coverage was checked on a sample of pixels per chip, dominated by
   easy background pixels; coverage on flood pixels alone — the harder and
   more relevant case — was not checked separately.
-- **Single calibration/evaluation split** for every result in §11, as in
-  §9.
+- **Single calibration/evaluation split** for every conformal result in
+  §11, as in §9.
+- **Only one kind of sensor degradation was simulated** (§11.4): random
+  noise, independent between pixels and bands, of the same size in every
+  band. Real degradations that are more likely to matter in practice —
+  band-wise calibration error, spatially correlated noise, haze or thin
+  cloud — were not modelled. Each noise level in the accuracy sweep uses a
+  single noise draw; the sensitivity signal averages five.
+- **The flood noise analysis uses 45 chips, not the 46 of §10.** Chips are
+  scored only if their F1 is defined for both models at every noise level;
+  one chip contains neither true nor predicted water at some level and
+  drops out.
 
 ### Net effect
 
@@ -660,8 +778,9 @@ reference-set scale, training protocol, data split, and evaluation scope.
 - Tune the localized-conformal neighbourhood size (§11.1).
 - Consider a failure definition less sensitive to near-empty chips (§10.4),
   e.g. weighting by water extent, alongside the original per-chip one.
-- Add the input-level sensor-noise signal (perturbing inputs and
-  measuring how much predictions change), which is implemented but has
-  not yet been run.
+- Extend the sensor-noise stress test (§11.4) to more realistic
+  degradations — band-wise calibration error, spatially correlated noise,
+  haze and thin cloud — and find out why Prithvi loses water under noise
+  while the U-Net does not.
 - Extend to landslide detection, the one task from the original study
   not yet covered.

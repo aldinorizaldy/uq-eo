@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from scripts.evaluate_sensor_noise import run_sensor_noise_evaluation, valid_chip_ids
 from scripts.extract_sensor_noise import SensorNoiseTransform, infer_reflectance_scale
@@ -111,6 +112,7 @@ def test_run_sensor_noise_evaluation_rejects_misaligned_chip_order():
 def test_pooled_precision_recall_hand_computed():
     from scripts.evaluate_sensor_noise import pooled_precision_recall
 
-    stats = {"tp": np.array([6, 2, 100]), "fp": np.array([2, 0, 100]), "fn": np.array([2, 2, 100])}
+    # selected chips: tp = 8, fp = 2, fn = 2 -> precision 0.8, recall 0.8, area ratio (8+2)/(8+2) = 1
+    stats = {"tp": np.array([6, 2, 100]), "fp": np.array([2, 0, 100]), "fn": np.array([2, 0, 100])}
     result = pooled_precision_recall(stats, np.array([True, True, False]))
-    assert result == {"pooled_precision": 0.8, "pooled_recall": 0.8, "predicted_to_true_area": 1.0}
+    assert result == pytest.approx({"pooled_precision": 0.8, "pooled_recall": 0.8, "predicted_to_true_area": 1.0})
