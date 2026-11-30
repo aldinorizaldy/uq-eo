@@ -96,6 +96,17 @@ def pooled_f1(stats: dict, mask: np.ndarray) -> float:
     return 2 * tp / denom if denom > 0 else float("nan")
 
 
+def pooled_precision_recall(stats: dict, mask: np.ndarray) -> dict:
+    """Pooled precision and recall, plus predicted event pixels relative to true
+    ones (>1 = over-predicts the event area, <1 = under-predicts)."""
+    tp, fp, fn = (float(stats[k][mask].sum()) for k in ("tp", "fp", "fn"))
+    return {
+        "pooled_precision": tp / (tp + fp) if tp + fp > 0 else float("nan"),
+        "pooled_recall": tp / (tp + fn) if tp + fn > 0 else float("nan"),
+        "predicted_to_true_area": (tp + fp) / (tp + fn) if tp + fn > 0 else float("nan"),
+    }
+
+
 def run_sensor_noise_evaluation(clean: dict, sweep: dict, sensitivity: dict, eval_chip_ids: set, tau: float = TAU) -> dict:
     """clean: {split: clean cache dict}; sweep: {noise_std: sweep stats}; sensitivity: {split: stats}."""
     for split in ("train", "val", "test"):
@@ -162,6 +173,7 @@ def run_sensor_noise_evaluation(clean: dict, sweep: dict, sensitivity: dict, eva
         level = {
             "noise_std": noise_std,
             "pooled_f1": pooled_f1(stats, test_mask),
+            **pooled_precision_recall(stats, test_mask),
             "mean_chip_f1": float(np.mean(f1)),
             "failure_rate": float(np.mean(f1 < tau)),
             "mean_signal": {name: float(np.mean(signals[name][test_mask])) for name in base_names},
