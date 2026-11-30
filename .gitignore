@@ -29,4 +29,7 @@ outputs/report/*
 !outputs/report/*.md
 
 slurm/logs/
+# job-request automation (request/status files exchanged with the cluster
+# job watcher, see job_requests/PROTOCOL.md) -- local machinery, never committed.
+# Job results go to outputs/ (ignored above); the wrappers in scripts/jobs/ are tracked.
 job_requests/
