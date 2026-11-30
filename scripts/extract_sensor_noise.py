@@ -80,7 +80,7 @@ def build_dataset_factory(dataset_name: str, data_root: str):
     return lambda chip_ids, transform: Sen1Floods11Dataset(data_root, [str(c) for c in chip_ids], transform=transform)
 
 
-def build_adapter(dataset_name: str, model_name: str, checkpoint_dir: str, device: str):
+def build_adapter(dataset_name: str, model_name: str, checkpoint_dir: str, device: str, prithvi_dir: str = "/data/prithvi_sen1floods11"):
     if dataset_name == "burn_scars":
         from adapters.ssl4eo_vit import SSL4EOViTAdapter
 
@@ -88,6 +88,10 @@ def build_adapter(dataset_name: str, model_name: str, checkpoint_dir: str, devic
         if not checkpoints:
             raise FileNotFoundError(f"No decoder checkpoints in {checkpoint_dir}")
         return SSL4EOViTAdapter(backbone_checkpoint=None, decoder_checkpoints=checkpoints, device=device)
+    if model_name == "prithvi":
+        from adapters.prithvi import PrithviAdapter
+
+        return PrithviAdapter(device=device, local_dir=prithvi_dir)
     from scripts.extract_sen1floods11_cache import build_adapter as build_flood_adapter
 
     return build_flood_adapter(model_name, checkpoint_dir, device)
@@ -136,6 +140,7 @@ def main():
     parser.add_argument("--clean-cache-dir", default=None, help="defaults to the model's existing clean cache")
     parser.add_argument("--checkpoint-dir", default=None, help="decoder / U-Net checkpoints (unused for Prithvi)")
     parser.add_argument("--output-dir", default=None, help="defaults to /outputs/sensor_noise_<dataset>_<model>")
+    parser.add_argument("--prithvi-dir", default="/data/prithvi_sen1floods11", help="local Prithvi config.yaml + checkpoint")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
@@ -156,7 +161,7 @@ def main():
     os.makedirs(output_dir, exist_ok=True)
 
     make_dataset = build_dataset_factory(args.dataset, data_root)
-    adapter = build_adapter(args.dataset, args.model, checkpoint_dir, args.device)
+    adapter = build_adapter(args.dataset, args.model, checkpoint_dir, args.device, prithvi_dir=args.prithvi_dir)
 
     clean_refs = {split: load_clean_reference(os.path.join(clean_dir, f"{split}.npz")) for split in SPLITS}
     first_image = make_dataset(clean_refs["test"]["chip_id"][:1], None)[0]["image"]

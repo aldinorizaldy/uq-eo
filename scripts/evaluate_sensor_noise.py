@@ -41,8 +41,9 @@ L0_SIGNALS = {"noise_sensitivity": "mean_abs_change", "noise_flip_rate": "flip_r
 MODELS = {"burn_scars": ["ssl4eo"], "sen1floods11": ["prithvi", "unet"]}
 
 
-def clean_cache_dir(dataset: str, model: str) -> str:
-    return "/outputs/burn_scars_cache" if dataset == "burn_scars" else f"/outputs/sen1floods11_cache_{model}"
+def clean_cache_dir(dataset: str, model: str, outputs_root: str = "/outputs") -> str:
+    name = "burn_scars_cache" if dataset == "burn_scars" else f"sen1floods11_cache_{model}"
+    return os.path.join(outputs_root, name)
 
 
 def load_noise_dir(noise_dir: str) -> tuple:
@@ -191,12 +192,13 @@ def run_sensor_noise_evaluation(clean: dict, sweep: dict, sensitivity: dict, eva
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", choices=sorted(MODELS), required=True)
-    parser.add_argument("--output", default=None, help="defaults to /outputs/sensor_noise_evaluation_<dataset>.json")
+    parser.add_argument("--outputs-root", default="/outputs", help="directory holding the clean caches and sensor-noise outputs")
+    parser.add_argument("--output", default=None, help="defaults to <outputs-root>/sensor_noise_evaluation_<dataset>.json")
     args = parser.parse_args()
 
     noise_data = {}
     for model in MODELS[args.dataset]:
-        noise_dir = f"/outputs/sensor_noise_{args.dataset}_{model}"
+        noise_dir = os.path.join(args.outputs_root, f"sensor_noise_{args.dataset}_{model}")
         if not os.path.exists(os.path.join(noise_dir, "sensitivity_test.npz")):
             print(f"skipping {model}: no sensor-noise outputs in {noise_dir}")
             continue
@@ -204,7 +206,7 @@ def main():
 
     common = None
     for model, (sweep, _) in noise_data.items():
-        with np.load(os.path.join(clean_cache_dir(args.dataset, model), "test.npz"), allow_pickle=True) as data:
+        with np.load(os.path.join(clean_cache_dir(args.dataset, model, args.outputs_root), "test.npz"), allow_pickle=True) as data:
             clean_test = {"chip_id": data["chip_id"], "f1": data["f1"]}
         valid = valid_chip_ids(clean_test, sweep)
         common = valid if common is None else common & valid
@@ -213,12 +215,12 @@ def main():
 
     results = {"dataset": args.dataset, "tau": TAU, "n_common_test_chips": len(common)}
     for model, (sweep, sensitivity) in noise_data.items():
-        cache_dir = clean_cache_dir(args.dataset, model)
+        cache_dir = clean_cache_dir(args.dataset, model, args.outputs_root)
         clean = {split: load_cache(os.path.join(cache_dir, f"{split}.npz")) for split in ("train", "val", "test")}
         results[model] = run_sensor_noise_evaluation(clean, sweep, sensitivity, common)
         del clean  # full-resolution clean caches are several GB per model
 
-    output = args.output or f"/outputs/sensor_noise_evaluation_{args.dataset}.json"
+    output = args.output or os.path.join(args.outputs_root, f"sensor_noise_evaluation_{args.dataset}.json")
     os.makedirs(os.path.dirname(output), exist_ok=True)
     with open(output, "w") as f:
         json.dump(results, f, indent=2)

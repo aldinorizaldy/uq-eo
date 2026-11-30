@@ -29,3 +29,4 @@ outputs/report/*
 !outputs/report/*.md
 
 slurm/logs/
+job_requests/
