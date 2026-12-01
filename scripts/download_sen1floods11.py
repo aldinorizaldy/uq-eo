@@ -60,9 +60,12 @@ def download_object(object_name: str, output_dir: str) -> None:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", default="data/sen1floods11")
+    parser.add_argument(
+        "--layers", nargs="+", default=LAYERS, help="e.g. S1OtsuLabelHand (independent radar-derived labels, a few MB)"
+    )
     args = parser.parse_args()
 
-    for layer in LAYERS:
+    for layer in args.layers:
         prefix = f"{HAND_LABELED_PREFIX}/{layer}/"
         objects = list_objects(prefix)
         print(f"{layer}: {len(objects)} files")
