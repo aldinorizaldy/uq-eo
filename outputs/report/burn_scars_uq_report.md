@@ -81,7 +81,7 @@ reference set of embeddings via k-means clustering (24 clusters):
   or negative value flags an embedding that doesn't clearly belong to any
   familiar cluster.
 
-Reference set used: the 485 training chips' own embeddings (see §12 for
+Reference set used: the 485 training chips' own embeddings (see §13 for
 why this matters).
 
 ### 4.2 Predictive uncertainty (ensemble disagreement)
@@ -157,7 +157,7 @@ one.
 - **The two embedding-OOD signals (NCDD, normalized centroid distance),
   used alone, perform at or below the random baseline.** This is the one
   result that should be read with caution rather than taken as a finding
-  about the method itself — see §12.
+  about the method itself — see §13.
 
 ## 9. Formal Guarantees: Conformal Prediction
 
@@ -205,6 +205,11 @@ Conformal risk control: target false-negative rate ≤ 20%; achieved 15.5%
 on the evaluation half.
 
 ### 9.3 Interpretation
+
+*These figures come from one random calibration/evaluation split. Repeated
+over 50 splits (§12.2), the disparities are smaller — 0.105 global, 0.080
+Mondrian — and the missed-pixel rate is 0.160 ± 0.010; the qualitative
+conclusions below hold.*
 
 - **A single global coverage threshold is not spatially fair.** Split
   conformal hits its overall 90% target on average, but coverage ranges
@@ -255,7 +260,7 @@ split 338 train / 37 validation. (The original intent was to hold out all
 of Africa; an error in the approximate continent assignment placed
 Somalia's chips with Asia. West Africa remains genuinely unseen, so the
 experiment is valid as a regional hold-out, but it is not a whole-continent
-one — see §12.8.)
+one — see §13.8.)
 
 ### 10.2 The two models
 
@@ -323,7 +328,7 @@ U-Net **0.770** (best single: 0.752).
 - **The embedding-familiarity signal behaves differently here.** On burn
   scars it was no better than random (§8); with Prithvi's own fine-tuned
   representations it is among the best individual signals. This is
-  consistent with the explanation in §12.2 that the burn scar result
+  consistent with the explanation in §13.2 that the burn scar result
   reflected a poor reference set rather than a flaw in the signal itself.
 - **"Failure" here is partly "little water".** Failure is defined per chip
   (F1 < 0.6), and on this test set many failures are near-empty chips
@@ -360,6 +365,10 @@ choice (the median distance between calibration chips) came out at about
 "local" weighting is barely local. Smaller neighbourhoods trade
 localization against having enough calibration data per chip; this was
 not tuned.
+
+*Repeated over 50 splits (§12.2), localized calibration matches Mondrian
+(disparity 0.077 vs. 0.080); the single-split ranking above, and the
+neighbourhood-size explanation, do not survive.*
 
 ### 11.2 Uncertainty on area totals (burn scars)
 
@@ -416,6 +425,10 @@ chips, and both were evaluated on the same remaining West African chips.
   little data the overshoot may be sampling noise; repeated splits are
   needed to tell.
 
+*Repeated over 50 splits (§12.2): calibrated elsewhere, the missed-flood
+rate averages 0.29 for both models (target met in ≤ 4% of splits); in-region,
+0.17 (Prithvi) and 0.21 (U-Net).*
+
 ### 11.4 Robustness to sensor noise (both tasks)
 
 Every satellite measurement carries sensor noise, so the input itself is a
@@ -458,7 +471,7 @@ on 45):
   partly offsets its systematic under-prediction of burned area (§11.2).
   It is an existing bias interacting with the perturbation, not robustness.
   Two other factors damp the effect for this model: the images are
-  downsampled before prediction (§12.5), which averages part of the noise
+  downsampled before prediction (§13.5), which averages part of the noise
   away, and dark pixels whose noisy value would be negative are set to
   zero, which slightly brightens the darkest bands.
 
@@ -509,7 +522,7 @@ data:
 - **Adding it to the fused detector is inconsistent**: no effect for burn
   scars, an improvement for Prithvi, a deterioration for the U-Net. With 45
   flood chips (16 failures) these differences are within sampling noise
-  (§12.8), and the Prithvi gain more plausibly reflects the signal acting
+  (§13.8), and the Prithvi gain more plausibly reflects the signal acting
   as a proxy for how much water a chip contains than for how reliable the
   prediction is.
 - The measurement itself is stable (varying by 1–12% between noise draws),
@@ -535,7 +548,124 @@ the rest to review implies ~7%), which uncertainty signals carry the
 information, per-region coverage, behaviour under geographic shift, area
 totals, and risk-control status.
 
-## 12. Deviations from the Original Study
+## 12. Robustness and Further Sources of Uncertainty
+
+§7–11 each rest on a single training run and a single random division of
+the test chips into calibration and evaluation halves, and they treat the
+model's probabilities and the reference labels at face value. This section
+tests those assumptions. Nothing here retrains the original models; the
+training-seed replicates in §12.3 are additional runs.
+
+### 12.1 Are the pixel probabilities themselves calibrated?
+
+Everything downstream — entropy, conformal scores, area estimates — reads
+the model's per-pixel probabilities. A model is *calibrated* if, among
+pixels it gives a 70% chance of being burned or flooded, about 70% are.
+The table gives the expected calibration error (ECE: the average gap
+between predicted probability and observed frequency) over all test pixels
+and over the "uncertain" pixels only (predicted probability between 0.1
+and 0.9), where calibration matters for decisions; easy background pixels
+dominate the first number.
+
+| | ECE, all pixels | ECE, uncertain pixels | Uncertain pixels, after temperature scaling |
+|---|---|---|---|
+| Burn scars (SSL4EO) | 0.025 | **0.108** | 0.133 |
+| Floods (Prithvi) | 0.009 | 0.014 | 0.045 |
+| Floods (U-Net) | 0.004 | 0.051 | 0.068 |
+
+- **Prithvi's probabilities are well calibrated**, even in the uncertain
+  range; the U-Net is moderately so.
+- **The burn-scar model systematically understates the chance of a burn.**
+  Pixels it rates at 35% are burned 53% of the time, and those at 45%, 69%
+  of the time. This is the pixel-level face of the area under-prediction in
+  §11.2: with these probabilities a decision threshold of 0.5 is too high,
+  and a lower one would map burned area more faithfully.
+- **Temperature scaling — the standard post-hoc fix, one scaling factor
+  fitted on validation data — made the uncertain pixels worse for every
+  model.** For the burn-scar model the error is a shift, not over- or
+  under-confidence, which a single scaling factor cannot correct. For the
+  flood models the validation chips come from other continents, and a
+  correction learned there does not carry over to West Africa — the same
+  pattern as the missed-flood guarantee in §11.3.
+
+### 12.2 How stable are the guarantees, and do they survive spatial blocking?
+
+Each conformal analysis in §9 and §11 was repeated over **50 random
+calibration/evaluation splits**. To test the second assumption — that
+calibration and evaluation chips are interchangeable, which nearby,
+correlated chips violate — each was also repeated over 50 **spatially
+blocked** splits, in which whole grid cells (2° for burn scars, 118 cells;
+0.5° for floods, 23 cells) go to one side or the other, so calibration and
+evaluation never share a neighbourhood.
+
+**Burn scars** (mean ± standard deviation over 50 splits):
+
+| | Random split | Spatially blocked |
+|---|---|---|
+| Coverage (target 90%) | 90.1% ± 1.8 | 90.1% ± 1.8 |
+| Coverage disparity: one global threshold | 0.105 ± 0.035 | 0.113 ± 0.039 |
+| Coverage disparity: one threshold per region (Mondrian) | 0.080 ± 0.032 | 0.091 ± 0.043 |
+| Coverage disparity: localized | **0.077 ± 0.035** | **0.083 ± 0.042** |
+| Missed burned pixels (target ≤ 0.20) | 0.160 ± 0.010 | 0.169 ± 0.029 |
+| … splits meeting the target | 100% | 86% |
+| Bootstrap interval contains the true burned area | 12% | 30% |
+
+- **The single split of §9 and §11.1 overstated every disparity** (0.177,
+  0.113 and 0.153). The ordering of the region-aware methods also changes:
+  averaged over splits, localized calibration is as fair as explicit
+  regions, not worse, so the neighbourhood-size explanation offered in
+  §11.1 is not needed. Both reduce the disparity of a single global
+  threshold by about a quarter; the split-to-split spread (± 0.035) is as
+  large as that improvement, so a single split cannot rank them.
+- **Coverage holds under spatial blocking.** Calibrating on one set of
+  areas and evaluating on entirely different ones leaves the 90% coverage
+  untouched — reassuring evidence that correlation between neighbouring
+  chips does not inflate it here.
+- **The missed-pixel guarantee becomes less dependable under blocking.**
+  It still meets its target on average (all that conformal risk control
+  promises), but fails in 14% of blocked splits and varies three times as
+  much — the guarantee is an average over calibration sets, and spatially
+  coherent calibration sets are more variable.
+- **The area-total finding of §11.2 is systematic.** The model predicts
+  70% ± 3% of the true burned area in every split, and the bootstrap
+  interval, which cannot see that bias, misses the truth in most of them.
+
+**Floods: the missed-flood guarantee under geographic shift.** The §11.3
+comparison was repeated in the same way, adding a third, new calibration
+strategy: **weighted conformal risk control**. A classifier learns to tell
+calibration chips (other continents) from the target region's chips using
+only label-free descriptors of each chip (predicted water fraction, mean
+probability and entropy, share of uncertain pixels); calibration chips
+that look like the target region then count more when the threshold is
+set. This needs target-region imagery, but no target-region labels.
+
+| Mean missed-flood rate (share of splits meeting the ≤ 0.20 target) | Prithvi | U-Net |
+|---|---|---|
+| Calibrated on other continents | 0.286 (4%) | 0.290 (0%) |
+| Calibrated on other continents, re-weighted | 0.298 (2%) | 0.246 (16%) |
+| Calibrated in-region | **0.172 (74%)** | 0.215 (34%) |
+
+Coverage stayed above target throughout (93–94% calibrated elsewhere,
+90% in-region), and spatial blocking changed none of these numbers
+materially.
+
+- **The breakdown of the missed-flood guarantee under geographic shift is
+  robust**, not an artefact of one split: calibrated elsewhere, both
+  models miss about 29% of West African flood pixels and almost never meet
+  the 20% target. (The single split of §11.3, at 0.33 and 0.36, was on the
+  pessimistic side.)
+- **In-region calibration restores it for Prithvi but only partly for the
+  U-Net**, whose average stays slightly above target.
+- **Re-weighting closes part of the gap for the U-Net (0.29 → 0.25) and
+  none for Prithvi.** The weights stay close to uniform — the ~30
+  calibration chips retain an effective size of 27–30 — because the
+  label-free descriptors barely distinguish West Africa from the other
+  continents. Whatever makes flood pixels harder to detect there is not
+  visible in them. Shift correction is only as good as the descriptors
+  that detect the shift; richer ones (embeddings, the input covariates of
+  §4.3) are the natural next attempt.
+
+## 13. Deviations from the Original Study
 
 This reproduction differs from the original SHRUG-FM study in several
 ways, grouped below by what they affect. None of these were accidental —
@@ -544,7 +674,7 @@ reproduction with accessible data and compute — but together they mean
 **absolute numbers here should not be compared directly to the paper's
 published results.**
 
-### 12.1 Completeness of the uncertainty signal
+### 13.1 Completeness of the uncertainty signal
 
 - **Only two of the three signal families are included.** The
   input-level covariate signal (geophysical percentile ranks against the
@@ -562,7 +692,7 @@ published results.**
   feature-selection step preceding fusion had much less material to work
   with than in the original study.
 
-### 12.2 Reference data for the embedding-familiarity signal
+### 13.2 Reference data for the embedding-familiarity signal
 
 - **Reference set scale.** The original method judges how "familiar" an
   embedding is by comparing it to the model's full pretraining
@@ -578,7 +708,7 @@ published results.**
   leave an average of only ~8 reference points per cluster (too few for
   the statistic to be meaningful).
 
-### 12.3 Model and training protocol
+### 13.3 Model and training protocol
 
 - **Simplified decoder.** A smaller, custom segmentation head was used in
   place of the original study's purpose-built decoder architecture.
@@ -595,7 +725,7 @@ published results.**
   somewhat under a different random seed, and that variability is
   unmeasured here.
 
-### 12.4 Dataset and evaluation scope
+### 13.4 Dataset and evaluation scope
 
 - **Independently drawn data split.** The public release of this dataset
   does not preserve the original paper's exact train/validation/test
@@ -610,7 +740,7 @@ published results.**
 - **Model-agnosticism tested on two flood-mapping models** (§10), but the
   burn scar results (§7–9) rest on a single backbone (SSL4EO-S12 ViT-S/16).
 
-### 12.5 Input preprocessing
+### 13.5 Input preprocessing
 
 - **Partial spectral coverage.** This dataset provides 6 of the 13
   spectral bands the pretrained backbone expects; the missing 7 were
@@ -618,7 +748,7 @@ published results.**
 - **Reduced spatial resolution.** Chips were downsampled from their
   native 512x512 to the backbone's required 224x224 input size.
 
-### 12.6 Implementation provenance
+### 13.6 Implementation provenance
 
 The uncertainty-signal, fusion, and evaluation-metric computations in
 this reproduction were implemented directly from the equations given in
@@ -627,7 +757,7 @@ the paper, because the authors' own code for these specific components
 publicly released. The implementation has therefore not been
 cross-checked against an official reference implementation.
 
-### 12.7 Conformal prediction design choices (§9)
+### 13.7 Conformal prediction design choices (§9)
 
 - **Region definition is a coarse geographic quadrant split** (north/south
   x east/west of the median chip location), not a meaningful
@@ -648,7 +778,7 @@ cross-checked against an official reference implementation.
   experiment — unlike the AURC/Risk@k comparison in §7, there is no
   equivalent published number to sanity-check §9's results against.
 
-### 12.8 Model-agnostic check design choices (§10)
+### 13.8 Model-agnostic check design choices (§10)
 
 - **Test-time augmentation instead of an ensemble for Prithvi.** The
   Prithvi checkpoint is a single, already fine-tuned model, so the
@@ -696,7 +826,7 @@ cross-checked against an official reference implementation.
   run per model and one choice of held-out region (West Africa); other
   regions were not tried.
 
-### 12.9 Extension design choices (§11)
+### 13.9 Extension design choices (§11)
 
 - **Localized conformal neighbourhood size was not tuned** (§11.1). The
   automatic choice produced very broad neighbourhoods; a different choice
@@ -733,12 +863,12 @@ methodologically sound and directly meaningful**, since every row in a
 given comparison was computed under the exact same conditions. The
 cross-model comparison in §10 is meaningful in direction but confounded by
 the different uncertainty sources and possible train/test overlap noted
-in §12.8. **Comparing
+in §13.8. **Comparing
 the absolute numbers to the original paper's published results is not
 meaningful** — the two experiments differ in signal completeness,
 reference-set scale, training protocol, data split, and evaluation scope.
 
-## 13. Suggested Next Steps
+## 14. Suggested Next Steps
 
 - Investigate *why* the worst-covered region in §9 is systematically
   under-served — e.g. whether it has fewer training chips, different burn
