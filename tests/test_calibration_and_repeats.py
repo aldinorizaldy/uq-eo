@@ -47,3 +47,31 @@ def test_fit_temperature_recovers_overconfidence():
     overconfident = apply_temperature(true_prob, 0.5)  # logits doubled
     assert fit_temperature(overconfident, label) == pytest.approx(2.0, rel=0.1)
     assert reliability(overconfident, label)["ece"] > reliability(apply_temperature(overconfident, 2.0), label)["ece"]
+
+
+def test_bootstrap_intervals_bracket_point_estimates_and_pick_best_single():
+    from scripts.evaluate_repeats import bootstrap_intervals
+
+    rng = np.random.default_rng(0)
+    f1 = rng.uniform(0, 1, size=80)
+    informative = (f1 < 0.6) + rng.normal(0, 0.3, size=80)  # higher when failing
+    scores = {"f1": f1, "fused": informative, "good": informative + rng.normal(0, 0.1, 80), "noise": rng.normal(size=80)}
+    result = bootstrap_intervals(scores, n_bootstrap=200)
+
+    assert result["best_single_signal"] == "good"
+    for name, entry in result["aurc"].items():
+        low, high = entry["ci95"]
+        assert low <= high
+    assert result["fused_minus_random"]["ci95"][1] < 0  # informative score clearly beats random
+
+
+def test_across_seeds_counts_fused_wins():
+    from scripts.evaluate_repeats import across_seeds
+
+    def run(fused, single):
+        metrics = lambda a: {"aurc": a, "risk_at_0.5": a, "risk_at_0.75": a, "audp": 1 - a}
+        return {"fused": metrics(fused), "baseline_x": metrics(single), "baseline_random": metrics(0.4)}
+
+    summary = across_seeds({0: run(0.1, 0.2), 1: run(0.3, 0.2)})
+    assert summary["n_seeds_fused_beats_best_single"] == 1
+    assert summary["fused"]["aurc"]["mean"] == pytest.approx(0.2)

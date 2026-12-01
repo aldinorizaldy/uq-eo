@@ -103,9 +103,13 @@ def common_valid_test_chips(cache_dirs: list) -> set:
     return common or set()
 
 
-def run_evaluation(train: dict, val: dict, test: dict, tau: float = TAU, eval_chip_ids: set = None) -> dict:
+def run_evaluation(
+    train: dict, val: dict, test: dict, tau: float = TAU, eval_chip_ids: set = None, return_scores: bool = False
+) -> dict:
     """eval_chip_ids: if given, restrict TEST scoring to these chip ids (e.g. the
-    intersection across models from `common_valid_test_chips`). Fusion fitting
+    intersection across models from `common_valid_test_chips`). If return_scores,
+    results["scores"] holds the per-chip test risk scores and F1 behind every
+    metric (for bootstrap confidence intervals). Fusion fitting
     on train+val is unaffected -- each model still uses its own valid chips."""
     has_embeddings = "embeddings" in train
 
@@ -149,6 +153,12 @@ def run_evaluation(train: dict, val: dict, test: dict, tau: float = TAU, eval_ch
 
     rng = np.random.default_rng(0)
     results["baseline_random"] = evaluate_risk_scores(rng.random(int(test_valid.sum())), test_f1[test_valid], tau)
+
+    if return_scores:
+        scores = {"fused": fused_risk, "f1": test_f1[test_valid]}
+        for idx, name in enumerate(feature_names):
+            scores[name] = -features_test[test_valid, idx] if name == "ncdd" else features_test[test_valid, idx]
+        results["scores"] = scores
 
     return results
 
