@@ -5,8 +5,13 @@ An exploratory reproduction of the SHRUG-FM framework (Gonzalez-Calabuig et al.,
 arXiv:2511.10370), first on burn-scar segmentation (§2–9), then on flood
 mapping with two very different models as a model-agnosticism check (§10),
 followed by extensions beyond the original method: localized guarantees,
-area-total uncertainty, guarantees under geographic shift, and a
-per-experiment "Uncertainty Card" summary (§11).
+area-total uncertainty, guarantees under geographic shift, robustness to
+sensor noise, and a per-experiment "Uncertainty Card" summary (§11). §12
+then tests how robust these results are — to training randomness,
+test-set sampling, the choice of calibration split, spatial correlation —
+and examines two further sources of uncertainty: the calibration of the
+models' probabilities and the uncertainty of the reference labels
+themselves.
 
 ## 1. Objective
 
@@ -325,6 +330,13 @@ U-Net **0.770** (best single: 0.752).
   trained models. Notably, Prithvi's predictive entropy is no better than
   random, while its mutual information (disagreement between views) is
   informative.
+
+  *Revised in §12.3: across five retrained U-Net ensembles the fused AURC
+  ranges from 0.094 to 0.243, and Prithvi's 0.220 falls inside that range.
+  The U-Net run reported here was one of its better ones, so the gap
+  between the two models is not established, and neither is the
+  explanation above. Fusion beating the best single signal for the U-Net
+  does hold in all five seeds.*
 - **The embedding-familiarity signal behaves differently here.** On burn
   scars it was no better than random (§8); with Prithvi's own fine-tuned
   representations it is among the best individual signals. This is
@@ -665,6 +677,106 @@ materially.
   that detect the shift; richer ones (embeddings, the input covariates of
   §4.3) are the natural next attempt.
 
+### 12.3 How much do the failure-prediction results depend on chance?
+
+Two kinds of chance affect the headline results of §7 and §10. **Training
+randomness**: each ensemble was retrained four more times with different
+random seeds (initialisation, data order and, for burn scars, the
+bootstrap resample), on the same data split, and the full evaluation
+repeated (five seeds in total; Prithvi is a fixed published model and has
+none). **Test-set sampling**: for the original run, the test chips were
+resampled with replacement 2,000 times, giving 95% confidence intervals.
+All runs of a task are scored on the same test chips.
+
+| AURC (lower is better) | Burn scars | Floods: U-Net | Floods: Prithvi |
+|---|---|---|---|
+| Fused, mean ± sd over 5 seeds (range) | **0.094 ± 0.024** (0.069–0.122) | **0.143 ± 0.059** (0.094–0.243) | — |
+| Best single signal, mean ± sd over seeds | 0.219 ± 0.090 (entropy) | 0.189 ± 0.089 (entropy) | — |
+| Random, mean ± sd over seeds | 0.259 ± 0.072 | 0.362 ± 0.064 | — |
+| Seeds in which fused beats the best single signal | 5 of 5 | 5 of 5 | — |
+| Original run: fused, 95% CI | 0.096 [0.062, 0.136] | 0.114 [0.036, 0.225] | 0.220 [0.097, 0.358] |
+| Original run: fused − best single, 95% CI | **−0.118 [−0.184, −0.042]** | −0.037 [−0.187, 0.078] | −0.021 [−0.144, 0.083] |
+| Original run: fused − random, 95% CI | **−0.197 [−0.232, −0.161]** | **−0.219 [−0.296, −0.134]** | **−0.136 [−0.212, −0.060]** |
+
+Burn-scar Risk@0.5 over the five seeds is 0.055 ± 0.026, against
+0.090 ± 0.038 over 30 seeds in the original study.
+
+- **The central claim holds up.** In every model, every seed and the
+  bootstrap, the fused uncertainty score identifies failing chips far
+  better than chance; the confidence intervals for "fused minus random"
+  exclude zero everywhere.
+- **For burn scars, fusion is reliably better than any single signal**: in
+  all five seeds, and with a confidence interval that excludes zero. This
+  is now the best-supported result in the report.
+- **For floods, fusion is better on average but not demonstrably so.** It
+  beat the best single signal in all five U-Net seeds, but on 45 test
+  chips the confidence intervals of the difference include zero for both
+  models.
+- **Training randomness is as large as the differences previously
+  interpreted.** The U-Net's fused AURC ranges from 0.094 to 0.243 across
+  seeds, and the original run (0.114) was one of its better ones. Prithvi's
+  0.220 lies inside that range, so the §10 conclusion that the U-Net's
+  uncertainty identifies failures much better than Prithvi's does **not**
+  survive: it rested on comparing one fortunate U-Net run with Prithvi.
+  Segmentation quality varies too (mean per-chip F1 0.57–0.64 across U-Net
+  seeds, 0.61–0.73 across burn-scar seeds).
+
+### 12.4 How uncertain is the reference itself? (flood mapping)
+
+Every result in this report scores the models against the Sen1Floods11
+hand labels as if they were the truth. Sen1Floods11 also provides an
+independent labelling of the same chips, derived automatically from
+Sentinel-1 radar (Otsu thresholding of backscatter). Neither is the
+truth: annotators make judgement calls at flood edges, radar misses
+flooded vegetation and urban flooding, and the radar and optical images
+can be a few days apart. Their disagreement is therefore a lower bound on
+how uncertain the reference is. Comparisons below use the West African
+test chips and only pixels valid in both labellings.
+
+**The two labellings disagree substantially.** They agree on 94.5% of
+pixels, but most of those are dry background: agreement beyond chance
+(Cohen's κ) is 0.68, the radar labels reach an F1 of only 0.71 against
+the hand labels, they mark less water (7.4% vs. 11.5% of pixels), and a
+fifth of the chips differ on more than 5% of their pixels.
+
+| | Prithvi | U-Net |
+|---|---|---|
+| Pooled F1 against hand labels | 0.91 | 0.90 |
+| Pooled F1 against radar labels | 0.73 | 0.72 |
+| Share of failed chips, hand / radar reference | 38% / 60% | 32% / 64% |
+| Chips whose failure status flips | 10 of 47 | 14 of 44 |
+| Fused failure predictor AURC, hand reference (random) | 0.23 (0.45) | 0.11 (0.29) |
+| Fused failure predictor AURC, radar reference (random) | 0.48 (0.63) | **0.50 (0.46)** |
+| Entropy AURC, radar reference | 0.45 | 0.32 |
+| Conformal coverage, hand / radar reference (target 90%) | 90.8% / 89.5% | 90.5% / 89.6% |
+| Predictive entropy, pixels where labels agree / disagree | 0.08 / 0.32 | 0.04 / 0.29 |
+| Entropy detects label disagreement (AUROC) | 0.79 | **0.92** |
+
+- **The choice of reference moves the headline numbers more than anything
+  else in this report.** Swapping one plausible reference for another
+  lowers F1 from about 0.90 to about 0.72 and changes which chips count as
+  failures for a quarter to a third of them — a larger effect than the
+  choice of model (§10), the sensor-noise stress test (§11.4) or the
+  training seed (§12.3).
+- **The failure predictors are tied to the reference they were trained
+  on.** Fitted on hand-label failures, the fused predictor degrades badly
+  when failures are defined by the radar labels, and for the U-Net it
+  becomes no better than random. Predictive entropy, which involves no
+  fitting to labels, transfers better (0.32 vs. 0.46 random for the
+  U-Net). A learned failure predictor inherits the biases of the labels
+  that define "failure".
+- **Pixel-level coverage is barely affected** (about one percentage point),
+  because most sampled pixels are background on which both labellings
+  agree.
+- **The models' uncertainty concentrates where the reference is
+  ambiguous.** Predictive entropy is four to seven times higher on pixels
+  where the two labellings disagree, and it identifies those pixels well
+  (AUROC 0.79 for Prithvi, 0.92 for the U-Net). Much of what the models
+  report as uncertainty is genuine ambiguity in the scene — irreducible,
+  aleatoric uncertainty — rather than model error. This also means some of
+  the "errors" counted against the models in §10 are pixels where the
+  reference itself is unreliable.
+
 ## 13. Deviations from the Original Study
 
 This reproduction differs from the original SHRUG-FM study in several
@@ -717,13 +829,13 @@ published results.**
 - **Training regime not matched to the paper** — epochs, learning rate,
   and any data augmentation were chosen independently, since the original
   study's full training configuration isn't published.
-- **Single training run.** The original study repeats the entire
-  training-and-evaluation pipeline across 30 independent random seeds and
-  reports results as a mean with a confidence band (e.g. its headline
-  Risk@0.5 = 0.090 ± 0.038). This reproduction reports a **single run**
-  with no uncertainty estimate of its own — the numbers in §7 could shift
-  somewhat under a different random seed, and that variability is
-  unmeasured here.
+- **Five training seeds instead of thirty.** The original study repeats the
+  entire training-and-evaluation pipeline across 30 independent random
+  seeds (e.g. its headline Risk@0.5 = 0.090 ± 0.038). §7–11 report the
+  first run; §12.3 repeats training with four more seeds per ensemble and
+  adds bootstrap confidence intervals. Five seeds give a usable but rough
+  estimate of the spread, and the seed replicates hold the data split
+  fixed, so variation from re-drawing the split is not included.
 
 ### 13.4 Dataset and evaluation scope
 
@@ -813,7 +925,9 @@ cross-checked against an official reference implementation.
   differences of a few hundredths between signals (e.g. Prithvi's fused
   0.246 vs. 0.255 for its best single signal) are within what sampling
   noise alone could produce. The large differences — U-Net vs. Prithvi
-  fused (0.120 vs. 0.246), and signals vs. random — are the robust ones.
+  fused (0.120 vs. 0.246), and signals vs. random — looked robust, but
+  §12.3 shows the U-Net vs. Prithvi gap is within the U-Net's
+  seed-to-seed variation; only signals vs. random survives.
 - **The held-out region is West Africa, not all of Africa.** Regions were
   assigned with simple latitude/longitude bounding boxes rather than
   country boundaries, and an overlap between the "Asia" and "Africa" boxes
@@ -822,9 +936,9 @@ cross-checked against an official reference implementation.
   was still genuinely unseen, so this remains a valid regional hold-out,
   but it is a smaller and more homogeneous one than intended. The
   assignment has since been corrected for future runs.
-- **Single run, single held-out region.** Results reflect one training
-  run per model and one choice of held-out region (West Africa); other
-  regions were not tried.
+- **Single held-out region.** Results reflect one choice of held-out region
+  (West Africa); other regions were not tried. Training-seed variation for
+  the U-Net is quantified in §12.3.
 
 ### 13.9 Extension design choices (§11)
 
@@ -841,7 +955,8 @@ cross-checked against an official reference implementation.
   easy background pixels; coverage on flood pixels alone — the harder and
   more relevant case — was not checked separately.
 - **Single calibration/evaluation split** for every conformal result in
-  §11, as in §9.
+  §11, as in §9; repeated over 50 random and 50 spatially blocked splits in
+  §12.2.
 - **Only one kind of sensor degradation was simulated** (§11.4): random
   noise, independent between pixels and bands, of the same size in every
   band. Real degradations that are more likely to matter in practice —
@@ -853,6 +968,28 @@ cross-checked against an official reference implementation.
   one chip contains neither true nor predicted water at some level and
   drops out.
 
+### 13.10 Robustness analysis design choices (§12)
+
+- **Calibration was assessed for the event probability only**, in ten
+  equal-width bins over all valid test pixels; temperature scaling used a
+  single factor fitted on (a 2-million-pixel sample of) the validation
+  split, by grid search.
+- **Spatial blocks are grid cells** (2° for burn scars, 0.5° for floods),
+  not physically meaningful units. Blocks are assigned whole, in random
+  order, until calibration holds about half of the chips.
+- **The re-weighting classifier sees only four label-free descriptors** of
+  each chip, computed from the model's own outputs; richer descriptors
+  were not tried. Weights were clipped to [1/20, 20], and a single
+  threshold per target region uses the average target weight, so the
+  guarantee holds on average over target chips rather than for each.
+- **Seed replicates change only training randomness**; the data split,
+  hyper-parameters and (for floods) the held-out region are those of the
+  original run. Bootstrap intervals are computed for the original run only.
+- **The alternative reference labels are themselves imperfect** (§12.4)
+  and come from a different sensor, possibly days apart; their
+  disagreement with the hand labels bounds reference uncertainty from
+  below rather than measuring hand-label error.
+
 ### Net effect
 
 Taken together, these deviations mean the **internal comparisons in this
@@ -860,57 +997,51 @@ experiment — fused score vs. each individual signal vs. random (§8, §10),
 split vs. Mondrian vs. localized vs. conformal-fusion calibration (§9,
 §11.1), and calibrated-elsewhere vs. calibrated-in-region (§11.3) — are
 methodologically sound and directly meaningful**, since every row in a
-given comparison was computed under the exact same conditions. The
-cross-model comparison in §10 is meaningful in direction but confounded by
-the different uncertainty sources and possible train/test overlap noted
-in §13.8. **Comparing
+given comparison was computed under the exact same conditions. §12 tests
+how far they hold up: fused-versus-random holds everywhere, fused-versus-best-single
+holds for burn scars, the cross-model gap in §10 does not survive
+training-seed variation, and several single-split conformal figures were
+revised. **Comparing
 the absolute numbers to the original paper's published results is not
 meaningful** — the two experiments differ in signal completeness,
 reference-set scale, training protocol, data split, and evaluation scope.
 
 ## 14. Suggested Next Steps
 
-- Investigate *why* the worst-covered region in §9 is systematically
-  under-served — e.g. whether it has fewer training chips, different burn
-  characteristics, or different imaging conditions — now that a real
-  disparity has been found rather than assumed.
-- Define regions using actual geographic or administrative boundaries
-  instead of a quadrant split, and check whether the same disparity
-  pattern holds.
-- Repeat the conformal calibration/evaluation split across multiple
-  random seeds to establish how stable the §9 coverage-disparity
-  estimates are.
-- Source the input-level covariate data (DEM elevation/slope,
-  hydrological attributes) to add the third signal family and obtain a
-  more complete reproduction.
-- Broaden the embedding-OOD reference set — e.g. by pooling embeddings
-  across the additional tasks (flood mapping, landslide detection) planned
-  for later stages, or sourcing a genuine large-scale pretraining-style
-  reference sample.
-- Repeat the ensemble training and evaluation across multiple random
-  seeds to obtain a confidence interval on these results, comparable to
-  the original study's seed-averaged protocol, rather than relying on a
-  single run.
-- Separate the two confounds in §10: train a small *ensemble* on top of
-  the frozen Prithvi encoder, so Prithvi and U-Net can be compared with
-  the same kind of uncertainty source; and test whether TTA is weaker
-  than ensembling on the U-Net side too.
-- Hold out other regions in turn — including all of Africa, now that the
-  region assignment is corrected — to see whether the §10–11 findings
-  depend on which region is unseen.
-- Make the missed-flood guarantee robust to geographic shift (§11.3):
-  e.g. calibrate per region where some labelled data exists, or weight
-  calibration data by similarity to the target region, and check
-  coverage on flood pixels specifically rather than all pixels.
-- Correct the systematic under-prediction of burned area (§11.2) — or
-  calibrate the reported totals against observed outcomes — before area
-  totals are used for decisions.
-- Tune the localized-conformal neighbourhood size (§11.1).
-- Consider a failure definition less sensitive to near-empty chips (§10.4),
-  e.g. weighting by water extent, alongside the original per-chip one.
-- Extend the sensor-noise stress test (§11.4) to more realistic
-  degradations — band-wise calibration error, spatially correlated noise,
-  haze and thin cloud — and find out why Prithvi loses water under noise
-  while the U-Net does not.
-- Extend to landslide detection, the one task from the original study
-  not yet covered.
+In rough order of priority, given what §12 established:
+
+- **Add the input-covariate signal** (terrain elevation and slope,
+  hydrological attributes; §4.3) — the one signal family of the original
+  method still missing, and a candidate for the richer shift descriptors
+  that the re-weighted guarantee needs (§12.2).
+- **Make the missed-flood guarantee hold under geographic shift.**
+  Re-weighting on label-free output descriptors was not enough (§12.2);
+  try embedding- or covariate-based weights, a small amount of labelled
+  target-region calibration data, and check coverage on flood pixels
+  specifically rather than all pixels.
+- **Fix the burn-scar model's probability bias** (§12.1) — e.g. a
+  recalibration that can shift, not only scale, the probabilities, or a
+  lower decision threshold — and re-check the area totals of §11.2, which
+  it directly causes.
+- **Treat the reference labels as uncertain** (§12.4): evaluate against
+  both labellings, or a consensus with an explicit "ambiguous" class, and
+  test whether failure predictors trained on one reference transfer to the
+  other.
+- **More seeds and more held-out regions.** Five seeds settle the burn-scar
+  conclusions but not the flood ones (§12.3); more seeds, and holding out
+  other regions in turn (including all of Africa, now that the region
+  assignment is corrected), would show which flood findings generalise.
+- **Separate the uncertainty source from the model in §10**: train a small
+  ensemble on the frozen Prithvi encoder and compare TTA with ensembling
+  on the U-Net, now that the apparent gap between the two models has
+  turned out to be within seed variation.
+- **Broaden the embedding-familiarity reference set** (§13.2).
+- **Region definitions with meaning**: administrative or climatic regions
+  instead of quadrants and grid cells (§9, §12.2).
+- **A failure definition less sensitive to near-empty chips** (§10.4),
+  alongside the original per-chip one.
+- **Realistic input degradations** — band-wise calibration error,
+  spatially correlated noise, haze and thin cloud — and why Prithvi loses
+  water under noise while the U-Net does not (§11.4).
+- **Landslide detection**, the one task from the original study not yet
+  covered.
