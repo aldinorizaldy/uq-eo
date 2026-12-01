@@ -175,7 +175,9 @@ def per_chip_areas(event_prob: np.ndarray, masks: np.ndarray, threshold: float =
     return predicted, true
 
 
-def run_conformal_evaluation(test: dict, seed: int = 0) -> dict:
+def run_conformal_evaluation(test: dict, seed: int = 0, split: tuple = None) -> dict:
+    """split: optional (calib_idx, eval_idx) into `test`; default is a random 50/50
+    chip split drawn from `seed` (e.g. pass a spatially blocked split instead)."""
     n = len(test["f1"])
     rng = np.random.default_rng(seed)
     order = rng.permutation(n)
@@ -187,7 +189,7 @@ def run_conformal_evaluation(test: dict, seed: int = 0) -> dict:
     # evaluation, breaking Mondrian conformal's requirement that calibration
     # and test share the same group definition.
     all_regions = quadrant_region_labels(test["coords"])
-    calib_idx, eval_idx = order[:half], order[half:]
+    calib_idx, eval_idx = (order[:half], order[half:]) if split is None else (np.asarray(split[0]), np.asarray(split[1]))
     calib, eval_ = subset_cache(test, calib_idx), subset_cache(test, eval_idx)
     calib_regions, eval_regions = all_regions[calib_idx], all_regions[eval_idx]
 

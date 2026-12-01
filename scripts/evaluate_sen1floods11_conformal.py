@@ -70,11 +70,15 @@ def _mean_fnr(mean_probs: np.ndarray, masks: np.ndarray, lam: float) -> float:
     return float(np.nanmean(per_chip_fnr(event_prob[has_positive], masks[has_positive], lam)))
 
 
-def run_shift_evaluation(val: dict, test: dict, seed: int = 0) -> dict:
+def run_shift_evaluation(val: dict, test: dict, seed: int = 0, in_region_split: tuple = None) -> dict:
+    """in_region_split: optional (calib_idx, eval_idx) into `test`; default is a
+    random 50/50 chip split drawn from `seed`."""
     n_test = len(test["mask"])
     order = np.random.default_rng(seed).permutation(n_test)
     half = n_test // 2
-    in_calib, eval_ = subset_cache(test, order[:half]), subset_cache(test, order[half:])
+    calib_idx, eval_idx = (order[:half], order[half:]) if in_region_split is None else in_region_split
+    half = len(calib_idx)
+    in_calib, eval_ = subset_cache(test, np.asarray(calib_idx)), subset_cache(test, np.asarray(eval_idx))
 
     val_mp, in_mp, eval_mp = (chip_mean_probs(d["probs"]) for d in (val, in_calib, eval_))
 
