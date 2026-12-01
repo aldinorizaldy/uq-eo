@@ -34,3 +34,6 @@ def test_run_shift_evaluation_end_to_end_on_synthetic_data():
     rc = results["conformal_risk_control"]
     assert np.isfinite(rc["calibrated_on_other_continents"]["mean_fnr_on_eval"])
     assert np.isfinite(rc["calibrated_in_distribution"]["mean_fnr_on_eval"])
+    weighted = rc["calibrated_elsewhere_weighted"]
+    assert np.isfinite(weighted["mean_fnr_on_eval"])
+    assert 1.0 <= weighted["effective_calibration_chips"] <= weighted["n_calibration_chips"]

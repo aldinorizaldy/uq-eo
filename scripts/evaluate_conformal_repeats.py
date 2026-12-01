@@ -94,6 +94,10 @@ def flood_metrics(result: dict) -> dict:
         fnr = crc[where]["mean_fnr_on_eval"]
         metrics[f"fnr_{short}"] = fnr
         metrics[f"fnr_{short}_within_target"] = float(fnr <= crc["alpha_fnr_target"])
+    weighted = crc["calibrated_elsewhere_weighted"]
+    metrics["fnr_elsewhere_weighted"] = weighted["mean_fnr_on_eval"]
+    metrics["fnr_elsewhere_weighted_within_target"] = float(weighted["mean_fnr_on_eval"] <= crc["alpha_fnr_target"])
+    metrics["effective_calibration_chips_weighted"] = weighted["effective_calibration_chips"]
     return metrics
 
 

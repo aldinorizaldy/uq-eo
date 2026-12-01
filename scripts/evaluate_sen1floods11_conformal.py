@@ -36,7 +36,10 @@ from eouq.layers.l3_guarantee import (
     conformal_risk_control_threshold,
     coverage,
     coverage_disparity,
+    domain_classifier_weights,
+    effective_sample_size,
     split_conformal_threshold,
+    weighted_conformal_risk_control_threshold,
 )
 from scripts.evaluate_burn_scars_conformal import (
     ALPHA_COVERAGE,
@@ -63,6 +66,46 @@ def _risk_control_lambda(mean_probs: np.ndarray, masks: np.ndarray) -> float:
         lambda lam: per_chip_fnr(event_prob[has_positive], masks[has_positive], lam), ALPHA_FNR, LAMBDA_GRID
     )
 
+
+
+def chip_shift_features(mean_probs: np.ndarray) -> np.ndarray:
+    """Label-free per-chip descriptors used to tell calibration chips from target
+    chips: predicted event fraction, mean event probability, mean binary entropy,
+    and the fraction of uncertain pixels (event probability 0.1-0.9). Computed
+    from the model's own outputs, so they exist for every model and need no
+    target labels."""
+    p = np.clip(mean_probs[:, -1, :, :], 1e-6, 1 - 1e-6)
+    entropy = -(p * np.log(p) + (1 - p) * np.log(1 - p))
+    return np.stack(
+        [
+            (p >= 0.5).mean(axis=(1, 2)),
+            p.mean(axis=(1, 2)),
+            entropy.mean(axis=(1, 2)),
+            ((p >= 0.1) & (p <= 0.9)).mean(axis=(1, 2)),
+        ],
+        axis=1,
+    )
+
+
+def _weighted_risk_control_lambda(val_mp: np.ndarray, val_masks: np.ndarray, target_mp: np.ndarray) -> dict:
+    """Conformal risk control calibrated on other-continent chips, re-weighted
+    towards the (unlabelled) target chips by a domain classifier."""
+    source_w, target_w = domain_classifier_weights(chip_shift_features(val_mp), chip_shift_features(target_mp))
+    event_prob = val_mp[:, -1, :, :]
+    has_positive = np.array([(m == 1).any() for m in val_masks])
+    lam = weighted_conformal_risk_control_threshold(
+        lambda lam: per_chip_fnr(event_prob[has_positive], val_masks[has_positive], lam),
+        ALPHA_FNR,
+        LAMBDA_GRID,
+        weights=source_w[has_positive],
+        test_weight=float(target_w.mean()),
+    )
+    return {
+        "lambda": lam,
+        "effective_calibration_chips": effective_sample_size(source_w[has_positive]),
+        "n_calibration_chips": int(has_positive.sum()),
+        "mean_target_weight": float(target_w.mean()),
+    }
 
 def _mean_fnr(mean_probs: np.ndarray, masks: np.ndarray, lam: float) -> float:
     event_prob = mean_probs[:, -1, :, :]
@@ -109,6 +152,9 @@ def run_shift_evaluation(val: dict, test: dict, seed: int = 0, in_region_split: 
         "calibrated_on_other_continents": {"lambda": lam_other, "mean_fnr_on_eval": _mean_fnr(eval_mp, eval_["mask"], lam_other)},
         "calibrated_in_distribution": {"lambda": lam_in, "mean_fnr_on_eval": _mean_fnr(eval_mp, eval_["mask"], lam_in)},
     }
+    weighted = _weighted_risk_control_lambda(val_mp, val["mask"], eval_mp)
+    weighted["mean_fnr_on_eval"] = _mean_fnr(eval_mp, eval_["mask"], weighted["lambda"])
+    results["conformal_risk_control"]["calibrated_elsewhere_weighted"] = weighted
     return results
 
 

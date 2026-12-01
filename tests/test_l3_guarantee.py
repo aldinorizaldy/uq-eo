@@ -111,3 +111,44 @@ def test_guarantee_object_returns_valid_uncertainty_object():
     assert uo.source == "l3.split_conformal"
     assert uo.scale == "aggregate"
     assert uo.guarantee == {"method": "split_conformal", "alpha": 0.1}
+
+
+def test_weighted_risk_control_matches_unweighted_with_uniform_weights():
+    import numpy as np
+
+    from eouq.layers.l3_guarantee import conformal_risk_control_threshold, weighted_conformal_risk_control_threshold
+
+    rng = np.random.default_rng(0)
+    base = rng.uniform(0, 1, size=50)
+    grid = np.linspace(0.9, 0.1, 17)
+    loss_fn = lambda lam: np.clip(base * lam * 1.5, 0, 1)  # loss shrinks as lambda decreases
+    plain = conformal_risk_control_threshold(loss_fn, 0.2, grid)
+    weighted = weighted_conformal_risk_control_threshold(loss_fn, 0.2, grid, weights=np.ones(50), test_weight=1.0)
+    assert weighted == plain
+
+
+def test_weighted_risk_control_is_stricter_when_target_resembles_high_loss_samples():
+    import numpy as np
+
+    from eouq.layers.l3_guarantee import weighted_conformal_risk_control_threshold
+
+    grid = np.linspace(0.9, 0.1, 17)
+    hard = np.r_[np.ones(10), np.zeros(40)]  # first 10 samples have higher loss
+    loss_fn = lambda lam: np.clip((0.1 + 0.6 * hard) * lam, 0, 1)
+    uniform = weighted_conformal_risk_control_threshold(loss_fn, 0.2, grid, np.ones(50), 1.0)
+    upweighted = weighted_conformal_risk_control_threshold(loss_fn, 0.2, grid, np.r_[np.full(10, 10.0), np.ones(40)], 1.0)
+    assert upweighted < uniform  # lower event threshold -> fewer missed events
+
+
+def test_domain_classifier_weights_upweight_target_like_samples():
+    import numpy as np
+
+    from eouq.layers.l3_guarantee import domain_classifier_weights, effective_sample_size
+
+    rng = np.random.default_rng(0)
+    source = rng.normal(0, 1, size=(200, 2))
+    target = rng.normal(1.5, 1, size=(200, 2))
+    source_w, target_w = domain_classifier_weights(source, target)
+    near_target = source[:, 0] + source[:, 1] > 1.5
+    assert source_w[near_target].mean() > source_w[~near_target].mean()
+    assert 1 <= effective_sample_size(source_w) <= len(source)

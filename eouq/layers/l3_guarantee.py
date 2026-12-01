@@ -111,6 +111,58 @@ def conformal_risk_control_threshold(
     return float(lambda_grid[-1])  # nothing satisfied the bound; return the most conservative candidate
 
 
+def weighted_conformal_risk_control_threshold(
+    loss_fn: Callable[[float], np.ndarray],
+    alpha: float,
+    lambda_grid: np.ndarray,
+    weights: np.ndarray,
+    test_weight: float,
+    loss_upper_bound: float = 1.0,
+) -> float:
+    """Conformal risk control under covariate shift: as
+    `conformal_risk_control_threshold`, but each calibration sample's loss is
+    weighted by an estimated likelihood ratio w_i = p_target(x_i) / p_source(x_i)
+    (Tibshirani et al. 2019; Angelopoulos et al. 2022, covariate-shift
+    extension). The finite-sample correction uses `test_weight`, the weight of
+    the test point; a single threshold for a whole target set uses the mean
+    target weight, so the bound holds on average over target points.
+    """
+    weights = np.asarray(weights, dtype=float)
+    denominator = weights.sum() + test_weight
+    for lam in lambda_grid:
+        losses = np.asarray(loss_fn(lam), dtype=float)
+        corrected_risk = (np.sum(weights * losses) + test_weight * loss_upper_bound) / denominator
+        if corrected_risk <= alpha:
+            return float(lam)
+    return float(lambda_grid[-1])
+
+
+def domain_classifier_weights(source_features: np.ndarray, target_features: np.ndarray, clip: float = 20.0) -> tuple:
+    """Likelihood-ratio weights p_target(x) / p_source(x) from a logistic-regression
+    classifier separating source (calibration) from target samples, using only
+    unlabelled target inputs. Returns (source_weights, target_weights), both
+    clipped to [1/clip, clip] to limit the variance from extreme ratios."""
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.concatenate([source_features, target_features])
+    y = np.concatenate([np.zeros(len(source_features)), np.ones(len(target_features))])
+    classifier = make_pipeline(StandardScaler(), LogisticRegression(C=1.0, max_iter=1000)).fit(x, y)
+    prior_ratio = len(source_features) / len(target_features)
+
+    def ratio(features):
+        p = np.clip(classifier.predict_proba(features)[:, 1], 1e-6, 1 - 1e-6)
+        return np.clip(p / (1 - p) * prior_ratio, 1.0 / clip, clip)
+
+    return ratio(source_features), ratio(target_features)
+
+
+def effective_sample_size(weights: np.ndarray) -> float:
+    """Kish effective sample size: how many equally weighted samples the weights are worth."""
+    weights = np.asarray(weights, dtype=float)
+    return float(weights.sum() ** 2 / np.sum(weights**2))
+
 def coverage(predictions_contain_truth: np.ndarray, groups: np.ndarray = None) -> dict:
     """Empirical coverage overall and, if groups is given, per group."""
     result = {"overall": float(np.mean(predictions_contain_truth))}
