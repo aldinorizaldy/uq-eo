@@ -87,10 +87,20 @@ def chip_shift_features(mean_probs: np.ndarray) -> np.ndarray:
     )
 
 
-def _weighted_risk_control_lambda(val_mp: np.ndarray, val_masks: np.ndarray, target_mp: np.ndarray) -> dict:
+def _weighted_risk_control_lambda(
+    val_mp: np.ndarray,
+    val_masks: np.ndarray,
+    target_mp: np.ndarray,
+    source_features: np.ndarray = None,
+    target_features: np.ndarray = None,
+) -> dict:
     """Conformal risk control calibrated on other-continent chips, re-weighted
-    towards the (unlabelled) target chips by a domain classifier."""
-    source_w, target_w = domain_classifier_weights(chip_shift_features(val_mp), chip_shift_features(target_mp))
+    towards the (unlabelled) target chips by a domain classifier. The classifier
+    uses `chip_shift_features` of the model outputs unless other label-free
+    descriptors (e.g. geophysical covariates) are passed explicitly."""
+    if source_features is None:
+        source_features, target_features = chip_shift_features(val_mp), chip_shift_features(target_mp)
+    source_w, target_w = domain_classifier_weights(source_features, target_features)
     event_prob = val_mp[:, -1, :, :]
     has_positive = np.array([(m == 1).any() for m in val_masks])
     lam = weighted_conformal_risk_control_threshold(

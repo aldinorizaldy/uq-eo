@@ -103,6 +103,60 @@ def common_valid_test_chips(cache_dirs: list) -> set:
     return common or set()
 
 
+def model_signals(train: dict, val: dict, test: dict) -> dict:
+    """{split: {signal_name: (n_chips,)}} of the model-derived U_T (and, when the
+    cache has embeddings, U_E) signals. Separated from fusion so callers can add
+    further signal groups (e.g. U_I covariates) without recomputing these."""
+    splits = {"train": train, "val": val, "test": test}
+    signals = {name: compute_l2_signals(split["probs"]) for name, split in splits.items()}
+    if "embeddings" in train:
+        reference_embeddings = train["embeddings"]
+        for name, split in splits.items():
+            signals[name].update(compute_l1_signals(split["embeddings"], reference_embeddings))
+    return signals
+
+
+def fuse_and_score(
+    signals: dict, f1: dict, test_chip_ids: np.ndarray, tau: float = TAU, eval_chip_ids: set = None, return_scores: bool = False
+) -> dict:
+    """signals: {split: {name: (n,)}}; f1: {split: (n,)}. Fits the tree fusion on
+    train+val and scores the fused risk and every single signal on test."""
+    features_train, feature_names = build_feature_table(signals["train"])
+    features_val, _ = build_feature_table(signals["val"])
+    features_test, _ = build_feature_table(signals["test"])
+
+    fusion_features = np.concatenate([features_train, features_val], axis=0)
+    fusion_f1 = np.concatenate([f1["train"], f1["val"]], axis=0)
+    fusion_valid = ~np.isnan(fusion_f1)
+    model = fit_tree_fusion(fusion_features[fusion_valid], fusion_f1[fusion_valid], tau=tau)
+
+    test_f1 = f1["test"]
+    test_valid = ~np.isnan(test_f1)
+    if eval_chip_ids is not None:
+        test_valid &= np.array([str(cid) in eval_chip_ids for cid in test_chip_ids])
+    fused_risk = predict_risk(model, features_test[test_valid])
+
+    results = {
+        "feature_names": feature_names,
+        "selected_features": [feature_names[i] for i in model["selected_feature_idx"]],
+        "n_test_chips": int(test_valid.sum()),
+    }
+    results["fused"] = evaluate_risk_scores(fused_risk, test_f1[test_valid], tau)
+
+    oriented = {}
+    for idx, name in enumerate(feature_names):
+        # Low/negative NCDD = OOD = high risk; every other signal is "higher = riskier".
+        oriented[name] = -features_test[test_valid, idx] if name == "ncdd" else features_test[test_valid, idx]
+        results[f"baseline_{name}"] = evaluate_risk_scores(oriented[name], test_f1[test_valid], tau)
+
+    rng = np.random.default_rng(0)
+    results["baseline_random"] = evaluate_risk_scores(rng.random(int(test_valid.sum())), test_f1[test_valid], tau)
+
+    if return_scores:
+        results["scores"] = {"fused": fused_risk, "f1": test_f1[test_valid], **oriented}
+    return results
+
+
 def run_evaluation(
     train: dict, val: dict, test: dict, tau: float = TAU, eval_chip_ids: set = None, return_scores: bool = False
 ) -> dict:
@@ -111,55 +165,10 @@ def run_evaluation(
     results["scores"] holds the per-chip test risk scores and F1 behind every
     metric (for bootstrap confidence intervals). Fusion fitting
     on train+val is unaffected -- each model still uses its own valid chips."""
-    has_embeddings = "embeddings" in train
-
-    l2_train, l2_val, l2_test = (compute_l2_signals(split["probs"]) for split in (train, val, test))
-
-    if has_embeddings:
-        reference_embeddings = train["embeddings"]
-        l1_train, l1_val, l1_test = (
-            compute_l1_signals(split["embeddings"], reference_embeddings) for split in (train, val, test)
-        )
-    else:
-        l1_train, l1_val, l1_test = {}, {}, {}
-
-    features_train, feature_names = build_feature_table({**l2_train, **l1_train})
-    features_val, _ = build_feature_table({**l2_val, **l1_val})
-    features_test, _ = build_feature_table({**l2_test, **l1_test})
-
-    fusion_features = np.concatenate([features_train, features_val], axis=0)
-    fusion_f1 = np.concatenate([train["f1"], val["f1"]], axis=0)
-    fusion_valid = ~np.isnan(fusion_f1)
-    model = fit_tree_fusion(fusion_features[fusion_valid], fusion_f1[fusion_valid], tau=tau)
-
-    test_f1 = test["f1"]
-    test_valid = ~np.isnan(test_f1)
-    if eval_chip_ids is not None:
-        test_valid &= np.array([str(cid) in eval_chip_ids for cid in test["chip_id"]])
-    fused_risk = predict_risk(model, features_test[test_valid])
-
-    results = {
-        "feature_names": feature_names,
-        "has_embeddings": has_embeddings,
-        "n_test_chips": int(test_valid.sum()),
-    }
-    results["fused"] = evaluate_risk_scores(fused_risk, test_f1[test_valid], tau)
-
-    for idx, name in enumerate(feature_names):
-        baseline_scores = features_test[test_valid, idx]
-        if name == "ncdd":
-            baseline_scores = -baseline_scores  # low/negative NCDD = OOD = high risk
-        results[f"baseline_{name}"] = evaluate_risk_scores(baseline_scores, test_f1[test_valid], tau)
-
-    rng = np.random.default_rng(0)
-    results["baseline_random"] = evaluate_risk_scores(rng.random(int(test_valid.sum())), test_f1[test_valid], tau)
-
-    if return_scores:
-        scores = {"fused": fused_risk, "f1": test_f1[test_valid]}
-        for idx, name in enumerate(feature_names):
-            scores[name] = -features_test[test_valid, idx] if name == "ncdd" else features_test[test_valid, idx]
-        results["scores"] = scores
-
+    signals = model_signals(train, val, test)
+    f1 = {"train": train["f1"], "val": val["f1"], "test": test["f1"]}
+    results = fuse_and_score(signals, f1, test.get("chip_id"), tau, eval_chip_ids, return_scores)
+    results["has_embeddings"] = "embeddings" in train
     return results
 
 

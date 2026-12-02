@@ -12,7 +12,9 @@ taken from the original seed-0 caches, never recomputed:
 
 Prithvi has no seed replicates: it is a fixed published checkpoint.
 
-Outputs go to <output-root>/<task>_seed<seed>/{checkpoints,cache}/.
+Outputs go to <output-root>/<task>_seed<seed>/{checkpoints,cache}/. Members whose
+checkpoint already exists are not retrained, so a deleted cache can be rebuilt
+by inference only.
 
 Not runnable in this sandbox -- run on the cluster, e.g.:
   python -m scripts.train_seed_replicate --task sen1floods11 --seed 1
@@ -54,6 +56,11 @@ def run_burn_scars(args, checkpoint_dir: str, cache_dir: str) -> None:
     checkpoints = []
     for member_idx in range(N_MEMBERS):
         seed = member_seed(args.seed, member_idx)
+        path = os.path.join(checkpoint_dir, f"decoder_member_{member_idx}.pt")
+        if os.path.exists(path):  # trained earlier: rebuild the cache by inference only
+            print(f"reusing {path}")
+            checkpoints.append(path)
+            continue
         torch.manual_seed(seed)
         print(f"training member {member_idx + 1}/{N_MEMBERS} (seed {seed})")
         loader = DataLoader(Subset(train_dataset, _bootstrap_indices(len(train_dataset), seed=seed)), batch_size=BATCH_SIZE, shuffle=True)
@@ -79,6 +86,11 @@ def run_sen1floods11(args, checkpoint_dir: str, cache_dir: str) -> None:
     checkpoints = []
     for member_idx in range(N_MEMBERS):
         seed = member_seed(args.seed, member_idx)
+        path = os.path.join(checkpoint_dir, f"unet_member_{member_idx}.pt")
+        if os.path.exists(path):  # trained earlier: rebuild the cache by inference only
+            print(f"reusing {path}")
+            checkpoints.append(path)
+            continue
         print(f"training member {member_idx + 1}/{N_MEMBERS} (seed {seed})")
         model = train_one_member(train_loader, args.device, seed=seed)  # seeds torch before init and shuffling
         path = os.path.join(checkpoint_dir, f"unet_member_{member_idx}.pt")
