@@ -133,3 +133,24 @@ def test_shift_guarantee_reports_placebo_and_costs():
     assert 0.0 <= res["unweighted"]["fraction_at_lowest_threshold"] <= 1.0
     # Shuffling permutes the same weights, so the effective sample size is unchanged.
     assert res["covariates_shuffled_weights"]["ess"]["mean"] == pytest.approx(res["covariates"]["ess"]["mean"])
+
+
+def test_joint_rarity_flags_unusual_combination():
+    from scripts.evaluate_covariates import joint_rarity
+
+    rng = np.random.default_rng(0)
+    a = rng.normal(size=200)
+    ref = np.stack([a, a + 0.05 * rng.normal(size=200)], axis=1)  # two strongly correlated covariates
+    typical = np.array([[1.0, 1.0]])
+    odd_combo = np.array([[1.0, -1.0]])  # each value typical on its own, combination unseen
+    assert joint_rarity(odd_combo, ref)[0] > 3 * joint_rarity(typical, ref)[0]
+    loo = joint_rarity(ref, ref, query_in_reference=True)
+    assert np.all(loo > 0)  # self-distance excluded
+
+
+def test_select_joint_sets():
+    signals = {"train": {"roi_entropy": 1, "ui_a": 2, "ui_mean_extremity": 3, "ui_joint_rarity": 5}}
+    assert set(select(signals, "model+ui_joint", [])["train"]) == {"roi_entropy", "ui_joint_rarity"}
+    assert set(select(signals, "ui_joint_only", [])["train"]) == {"ui_joint_rarity"}
+    assert "ui_joint_rarity" not in select(signals, "model+ui_all", [])["train"]
+    assert "ui_joint_rarity" not in select(signals, "ui_only", [])["train"]

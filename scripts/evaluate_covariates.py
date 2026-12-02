@@ -11,6 +11,10 @@ training chips of the same task (the same pretraining proxy used for U_E):
   - ui_spatial_rarity: -log of a Gaussian KDE density of reference-chip
     locations at the chip (bandwidth KDE_BANDWIDTH_DEG; training chips are
     scored leave-one-out so they are not trivially "typical").
+  - ui_joint_rarity: mean distance to the JOINT_K nearest reference chips in
+    the joint (robustly standardised) covariate space -- multivariate rarity,
+    evaluated only in its own signal sets ("model+ui_joint", "ui_joint_only")
+    so the per-covariate results stay comparable.
 
 Analyses:
   1. Failure prediction: the tree fusion is refitted with four signal sets
@@ -54,7 +58,8 @@ from scripts.evaluate_sen1floods11_conformal import _mean_fnr, chip_shift_featur
 
 KDE_BANDWIDTH_DEG = 1.0
 N_SPLITS = 50
-SIGNAL_SETS = ("model", "model+ui_summary", "model+ui_all", "ui_only")
+SIGNAL_SETS = ("model", "model+ui_summary", "model+ui_all", "ui_only", "model+ui_joint", "ui_joint_only")
+JOINT = "ui_joint_rarity"
 
 
 # ----------------------------------------------------------------- covariates
@@ -103,6 +108,33 @@ def spatial_rarity(query_coords: np.ndarray, reference_coords: np.ndarray, bandw
     return -np.log(np.maximum(density, 1e-12))
 
 
+JOINT_K = 10
+
+
+def joint_rarity(query: np.ndarray, reference: np.ndarray, k: int = JOINT_K, query_in_reference: bool = False) -> np.ndarray:
+    """Multivariate rarity: mean distance to the k nearest reference chips in
+    the joint covariate space, each covariate robustly standardised by the
+    reference median and interquartile range (missing values -> median).
+    Unlike per-covariate percentile ranks, this flags chips whose
+    *combination* of attributes is unfamiliar even when each attribute alone
+    is typical. Leave-one-out when the query chips are the reference chips."""
+    med = np.nanmedian(reference, axis=0)
+    iqr = np.nanpercentile(reference, 75, axis=0) - np.nanpercentile(reference, 25, axis=0)
+    scale = np.where(iqr > 0, iqr, np.nanstd(reference, axis=0))
+    scale = np.where(scale > 0, scale, 1.0)
+
+    def standardise(x):
+        z = (x - med) / scale
+        return np.where(np.isfinite(z), z, 0.0)
+
+    q, r = standardise(query), standardise(reference)
+    dist = np.sqrt(((q[:, None, :] - r[None, :, :]) ** 2).sum(axis=-1))
+    if query_in_reference:
+        np.fill_diagonal(dist, np.inf)
+    k = min(k, r.shape[0] - int(query_in_reference))
+    return np.sort(dist, axis=1)[:, :k].mean(axis=1)
+
+
 def input_signals(covariates: dict, coords: dict, names: list, bandwidth: float = KDE_BANDWIDTH_DEG) -> dict:
     """covariates/coords: {split: array}. Reference = the train split."""
     ref_x, ref_c = covariates["train"], coords["train"]
@@ -112,6 +144,7 @@ def input_signals(covariates: dict, coords: dict, names: list, bandwidth: float 
         sig = {f"ui_{name}": ext[:, j] for j, name in enumerate(names)}
         sig["ui_mean_extremity"] = ext.mean(axis=1)
         sig["ui_spatial_rarity"] = spatial_rarity(coords[split], ref_c, bandwidth, query_in_reference=(split == "train"))
+        sig["ui_joint_rarity"] = joint_rarity(covariates[split], ref_x, query_in_reference=(split == "train"))
         signals[split] = sig
     return signals
 
@@ -119,6 +152,12 @@ def input_signals(covariates: dict, coords: dict, names: list, bandwidth: float 
 def select(signals: dict, signal_set: str, model_names: list) -> dict:
     ui_summary = ("ui_mean_extremity", "ui_spatial_rarity")
     def keep(name):
+        if signal_set == "ui_joint_only":
+            return name == JOINT
+        if signal_set == "model+ui_joint":
+            return not name.startswith("ui_") or name == JOINT
+        if name == JOINT:
+            return False  # the joint signal is evaluated only in its own sets (added after §12.5)
         is_ui = name.startswith("ui_")
         if signal_set == "model":
             return not is_ui
@@ -169,6 +208,14 @@ def failure_prediction(splits: dict, table: dict, eval_chip_ids: set = None, tau
     }
     results["mean_extremity_by_split"] = {s: float(ui[s]["ui_mean_extremity"].mean()) for s in splits}
     results["spatial_rarity_by_split"] = {s: float(np.median(ui[s]["ui_spatial_rarity"])) for s in splits}
+    # Training-free shift detection: does the signal score test chips above
+    # validation chips? (Floods: West Africa vs other continents; burn scars:
+    # a random split, so ~0.5 is expected.)
+    results["shift_detection_auroc_test_vs_val"] = {
+        name: float(roc_auc_score(np.r_[np.zeros(len(ui["val"][name])), np.ones(len(ui["test"][name]))], np.r_[ui["val"][name], ui["test"][name]]))
+        for name in ("ui_mean_extremity", "ui_spatial_rarity", JOINT)
+    }
+    results["joint_rarity_by_split"] = {s: float(np.median(ui[s][JOINT])) for s in splits}
     return results
 
 
