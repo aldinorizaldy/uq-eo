@@ -799,6 +799,77 @@ fifth of the chips differ on more than 5% of their pixels.
   the "errors" counted against the models in §10 are pixels where the
   reference itself is unreliable.
 
+**A consensus reference, and training on one reference while testing on
+another.** A third reference keeps only the pixels on which both
+labellings agree; the remaining 5.5% of valid test pixels are marked
+ambiguous and excluded. The label-free uncertainty signals are the same
+throughout. Only the failure labels change (chip F1 < 0.6 against the given
+reference). The fused failure predictor is fitted on failures defined by
+one reference (training and validation chips) and evaluated against
+each reference on the same test chips (46 for Prithvi, 43 for the U-Net).
+Values are the fused AURC divided by the AURC of a random ranking for the
+same test reference (lower is better; 1 = random). For the U-Net, the mean
+over five training seeds is given in brackets.
+
+| Trained on → tested on | Prithvi | U-Net (5-seed mean) |
+|---|---|---|
+| hand → hand | 0.43 | 0.38 (0.48) |
+| radar → hand | 0.31 | 0.29 (0.42) |
+| consensus → hand | 0.32 | 0.25 (0.47) |
+| hand → radar | 0.73 | 1.05 (0.99) |
+| radar → radar | 0.56 | 0.69 (0.68) |
+| consensus → radar | 0.63 | 0.84 (0.87) |
+| hand → consensus | 0.50 | 0.72 (0.84) |
+| radar → consensus | 0.33 | 0.39 (0.51) |
+| consensus → consensus | 0.35 | 0.43 (0.71) |
+
+| | Prithvi | U-Net |
+|---|---|---|
+| Pooled F1, hand / radar / consensus reference | 0.91 / 0.73 / 0.94 | 0.90 / 0.72 / 0.93 |
+| Share of failed test chips, hand / radar / consensus | 37% / 59% / 41% | 30% / 63% / 37% |
+| Change in fused AURC from training on radar instead of hand labels, tested on hand (95% CI) | −0.057 [−0.142, +0.034] | −0.024 [−0.082, +0.025] |
+| … tested on radar | −0.109 [−0.198, +0.003] | **−0.170 [−0.238, −0.084]** |
+| … tested on consensus | −0.092 [−0.175, +0.006] | **−0.103 [−0.166, −0.018]** |
+| Change from training on the consensus instead of hand labels, tested on hand | −0.054 [−0.133, +0.024] | −0.034 [−0.090, +0.010] |
+| … tested on radar | −0.066 [−0.146, +0.019] | **−0.099 [−0.163, −0.032]** |
+| … tested on consensus | **−0.082 [−0.166, −0.002]** | **−0.090 [−0.157, −0.012]** |
+| U-Net seeds in which training on radar / consensus beats hand, tested on hand | | 4 / 3 of 5 |
+| … tested on radar | | 5 / 3 of 5 |
+| … tested on consensus | | 5 / 3 of 5 |
+
+- **Training on the hand labels was the weakest choice in every column.**
+  This holds even when the predictor is scored against hand labels. Against
+  the hand labels, however, the advantage of the alternatives is small and
+  every bootstrap interval includes zero. Against the radar or consensus
+  reference, training on hand labels is clearly worse for the U-Net. This
+  is the transfer failure of the table above. Fitting the predictor to
+  either other reference recovers part of the lost skill.
+- **Training on the radar labels was the most consistent choice.** It
+  beat hand-label training in 14 of the 15 U-Net seed × test-reference
+  comparisons. The consensus reference was less stable. For the U-Net,
+  consensus training beat hand-label training in 3 of 5 seeds for each test
+  reference, and its consensus → consensus ratio varies widely across seeds
+  (0.71 ± 0.35).
+  One possible explanation, which was not tested, is that the radar
+  reference labels more chips as failures (about 60%). The logistic fusion
+  then has more, and more balanced, failure examples to fit. A label set
+  with more failures could matter more than a label set with fewer errors.
+- **The fused predictor still rarely beats the best single signal.**
+  For the U-Net, predictive entropy alone is better than every fused
+  predictor in every cell. For example, against the hand labels entropy has
+  an AURC of 0.062, while the best fused predictor has 0.071. Entropy also
+  needs no failure labels, so it is unaffected by the reference choice. For
+  Prithvi, the fused predictors trained on radar or consensus labels edge
+  out the best single signal (mutual information) when scored on hand or
+  consensus failures: 0.151–0.182 versus 0.166–0.189. Hand-trained fusion
+  does not.
+- **The consensus reference raises F1 partly by construction.** It
+  excludes exactly the pixels on which the labellings disagree, and these
+  are also the pixels on which the models are most uncertain (AUROC
+  0.79–0.92 above). So its higher F1 (0.93–0.94) measures accuracy on
+  unambiguous pixels. It does not mean the models are better than the hand
+  labels suggest.
+
 ### 12.5 Does a chip's geophysical setting add information? (input-level covariates)
 
 The original framework has a third family of uncertainty signals, absent
@@ -987,6 +1058,44 @@ region needs a few dozen labelled flood-affected chips from it, or a
 model that misses clearly fewer than 20% of flood pixels there. With
 less, the honest output is no guarantee.
 
+**A coarser guarantee: each chip's flooded area.** Instead of bounding the
+share of missed flood pixels, a conformal interval can be placed on each
+chip's total flooded area (predicted area ± a margin learned from
+calibration chips' errors, at a 90% target). This needs only 9 calibration
+chips of any kind, with or without water. The same 50 splits were used,
+with calibration on the other continents' 37 chips, on n labelled African
+chips, or on both.
+
+| Flooded-area interval, absolute error margin: coverage on African chips (share of splits ≥ 90%); width relative to mean true area | Prithvi | U-Net |
+|---|---|---|
+| Calibrated on other continents | **0.95 (98%); 0.49** | **0.93 (86%); 0.57** |
+| In-region, 9 labelled chips | 0.91 (74%); 1.05 | 0.91 (68%); 1.17 |
+| In-region, 23 labelled chips | 0.97 (96%); 1.76 | 0.97 (94%); 1.88 |
+| Pooled, other continents + 23 African chips | 0.92 (70%); 0.45 | 0.91 (62%); 0.49 |
+| In-region, 5 labelled chips | not certifiable | not certifiable |
+
+- **The area guarantee transfers where the pixel guarantee did not.**
+  Calibrated entirely on other continents, the intervals contain the true
+  flooded area of 93–95% of West African chips, above the 90% target.
+  They are about half as wide as the average flooded area. In absolute
+  terms, the models' per-chip area errors in West Africa are evidently no
+  larger than on the calibration continents, even though a larger share
+  of the flood pixels is missed there.
+- **Local labels buy certainty, not precision.** Calibrating on 9–23
+  African chips also achieves the target but gives intervals two to four
+  times wider, because the margin is set by the largest errors among very
+  few chips.
+- **An interval proportional to the predicted area fails.** A variant
+  whose margin scales with the predicted area (a log-ratio error) covered
+  only 81–85% calibrated elsewhere, and became uninformative in-region:
+  about a third of the chips contain no water, and their relative errors are
+  unbounded.
+- **Guarantees should be set at the scale at which they are needed.** For a
+  regional flood estimate, the per-chip area interval is available,
+  narrow and transferable. The pixel-level guarantee, which would matter
+  for, e.g., deciding which streets are flooded, is not available in the
+  new region from the data at hand.
+
 ### 12.7 Correcting the burn-scar probability bias
 
 §12.1 found the burn-scar model's probabilities biased low and showed that
@@ -1081,6 +1190,14 @@ between versions, each is compared with its own random baseline.
   is reliably better than any single signal"). It holds for the model as
   trained; for a well-calibrated model, a single, label-free signal —
   predictive entropy in the predicted burned area — does nearly as well.
+- **Calibration alone does not make entropy sufficient, though.** Prithvi
+  is already well calibrated (§12.1), yet its predictive entropy is no
+  better than random at identifying failing flood chips (AURC 0.40 against
+  0.39 random on the 46 common test chips), while the disagreement between
+  its test-time-augmented predictions and
+  embedding distance do much better (0.25–0.26, fused 0.25). Which single
+  signal suffices depends on the model and task; fusion's value is in not
+  having to know in advance.
 
 ## 13. Deviations from the Original Study
 
@@ -1323,6 +1440,18 @@ cross-checked against an official reference implementation.
 - **Recalibration (§12.7)** was fitted on up to 2 million randomly sampled
   validation pixels; the area-matching threshold was searched in steps of
   0.01. All three corrections are global (one mapping for all chips).
+- **Flooded-area intervals (§12.6)** use the ensemble-mean prediction at
+  threshold 0.5 and the hand labels. The margin is the conformal quantile
+  of the absolute per-chip area error. Below 9 calibration chips the
+  textbook 90% interval is unbounded, and such cases are reported as not
+  certifiable rather than clamped to the largest observed error. The
+  intervals are per chip; regional totals were not tested.
+- **Consensus reference (§12.4)**: pixels on which the hand and radar
+  labels disagree are excluded, not given an intermediate value. A chip's
+  failure status is therefore judged on its unambiguous pixels only. Each
+  cell of the transfer table is scored on the test chips whose F1 is
+  defined under all three references. The bootstrap resamples these chips
+  (2,000 resamples), with both predictors scored on the same resample.
 
 ### Net effect
 
@@ -1351,25 +1480,33 @@ In rough order of priority, given what §12 established:
 - **Missed-flood guarantees in a new region.** Re-weighting cannot carry
   them across the shift (§12.2, §12.5), and the ~14 flood-containing
   labelled chips available here are too few to certify a 20% target
-  (§12.6). Next: label more flood chips in the target region (and choose
-  them deliberately rather than at random), use a target the model can
-  actually reach there, or guarantee a coarser quantity (flooded area per
-  district) instead of every pixel. In deployment, report "no guarantee"
-  explicitly when the region-level shift detector (§12.5) fires.
+  (§12.6). A coarser guarantee does work: per-chip flooded-area intervals
+  calibrated on other continents hold in West Africa (§12.6). Next: test
+  area intervals for aggregated units (districts, river basins). Label more
+  flood chips in the target region, chosen deliberately rather than at
+  random, if pixel-level guarantees are needed. In deployment, report "no
+  pixel-level guarantee" explicitly when the region-level shift detector
+  (§12.5) fires.
 - **Adopt the burn-scar recalibration** (§12.7): isotonic recalibration
   gives the best-calibrated probabilities and the best failure prediction,
-  the 0.27 threshold the best map. Check whether the fusion still earns its
-  complexity over predictive entropy alone for well-calibrated models
-  (§12.7), and whether the flood models behave the same once calibration
-  data from the target region exist.
+  the 0.27 threshold the best map. Whether fusion earns its complexity over
+  predictive entropy has no single answer. Once the burn model is
+  recalibrated, entropy alone is nearly as good (§12.7). For the U-Net,
+  entropy beats every fused predictor (§12.4). For the well-calibrated
+  Prithvi, entropy is useless and other signals are needed (§12.7). A
+  practical rule: keep fusion, but always report the best single
+  label-free signal next to it.
 - **Use the covariates where they helped**: the two-number summary in the
   burn-scar fusion, and covariate-based region-level shift detection
   (§12.5). Per-covariate and joint rarity are not chip-level failure
   predictors here.
-- **Treat the reference labels as uncertain** (§12.4): evaluate against
-  both labellings, or a consensus with an explicit "ambiguous" class, and
-  test whether failure predictors trained on one reference transfer to the
-  other.
+- **Treat the reference labels as uncertain** (§12.4). Done for floods: a
+  consensus reference was added, and predictors were trained and tested
+  across all three references. Hand-label training was never the best
+  choice. Still open: why radar-label training transfers best (failure
+  count versus label quality could be separated by subsampling failures),
+  and whether a soft reference that weights ambiguous pixels does better
+  than excluding them.
 - **More seeds and more held-out regions.** Five seeds settle the burn-scar
   conclusions but not the flood ones (§12.3); more seeds, and holding out
   other regions in turn (including all of Africa, now that the region
