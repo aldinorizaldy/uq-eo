@@ -12,7 +12,9 @@ test-set sampling, the choice of calibration split, spatial correlation —
 and examines further sources of uncertainty: the calibration of the
 models' probabilities, the uncertainty of the reference labels
 themselves, and the original method's input-level signal from
-geophysical covariates (terrain and hydrology).
+geophysical covariates (terrain and hydrology) — followed by two practical
+remedies: labelled calibration data from a new region, and recalibration
+of the probabilities.
 
 ## 1. Objective
 
@@ -407,6 +409,8 @@ two kinds of interval were computed on burned-area totals:
 The contrast is the point: an uncertainty estimate built only from the
 model's outputs (the bootstrap) is blind to systematic bias, while one
 calibrated against observed outcomes (conformal) is not.
+*§12.7: recalibrating the probabilities on validation data, or lowering
+the decision threshold to 0.27, removes most of this under-prediction.*
 
 ### 11.3 Do guarantees survive an unseen region? (flood mapping)
 
@@ -442,7 +446,8 @@ chips, and both were evaluated on the same remaining West African chips.
 
 *Repeated over 50 splits (§12.2): calibrated elsewhere, the missed-flood
 rate averages 0.29 for both models (target met in ≤ 4% of splits); in-region,
-0.17 (Prithvi) and 0.21 (U-Net).*
+0.17 (Prithvi) and 0.21 (U-Net). §12.6 shows that in-region calibration with
+this few chips mostly cannot certify any threshold.*
 
 ### 11.4 Robustness to sensor noise (both tasks)
 
@@ -602,6 +607,8 @@ dominate the first number.
   flood models the validation chips come from other continents, and a
   correction learned there does not carry over to West Africa — the same
   pattern as the missed-flood guarantee in §11.3.
+  *§12.7 shows that a correction able to shift the probabilities removes
+  the burn-scar bias.*
 
 ### 12.2 How stable are the guarantees, and do they survive spatial blocking?
 
@@ -671,6 +678,10 @@ materially.
   pessimistic side.)
 - **In-region calibration restores it for Prithvi but only partly for the
   U-Net**, whose average stays slightly above target.
+  *Correction (§12.6): in most of these splits no threshold could be
+  certified with the ~14 water-containing calibration chips available, and
+  the most permissive threshold was used; the in-region figures describe
+  that threshold, not a certified guarantee.*
 - **Re-weighting closes part of the gap for the U-Net (0.29 → 0.25) and
   none for Prithvi.** The weights stay close to uniform — the ~30
   calibration chips retain an effective size of 27–30 — because the
@@ -856,6 +867,31 @@ hence 0.148 here vs. 0.143 there.
   individual outlying samples, not a coherent new region whose every
   attribute lies within the familiar range.
 
+**A joint-rarity score.** To test that explanation, a multivariate
+signal was added: the mean distance from a chip to its 10 nearest training
+chips in the joint covariate space, each covariate robustly standardised.
+It needs no labels and no target-region data.
+
+| | Burn scars | Floods (both models) |
+|---|---|---|
+| Ranks test chips above validation chips (AUROC; 0.5 = no separation) | 0.53 (no shift expected) | **0.68** |
+| Same for the mean per-covariate rarity | 0.55 | 0.48 |
+| Fused AURC with joint rarity added (without); 5-seed mean, Prithvi single model | 0.090 (0.094) | U-Net 0.148 (0.148); Prithvi 0.246 (0.246) |
+| Joint rarity alone (random, original run); 5-seed mean, Prithvi single model | 0.215 (0.302) | U-Net 0.355 (0.345); Prithvi 0.351 (0.389) |
+
+- **Joint rarity does register the regional shift**, where per-covariate
+  rarity does not (0.68 vs. 0.48), and it stays near chance for burn
+  scars, where test and validation chips come from the same distribution.
+  It is still a weak detector compared with a classifier trained to tell
+  the two regions apart (0.99). That classifier needs the target region's
+  covariates, but no labels, which are usually available before any model
+  is deployed there.
+- **It does not predict which chips fail.** The fusion tree rarely uses it
+  (it lowered the burn-scar AURC in 2 of 5 seeds, the U-Net's in none),
+  and on its own it is close to random for floods. Being far from the
+  training data in covariate space is a region-level warning, not a
+  chip-level failure predictor.
+
 **The covariates as shift descriptors for the missed-flood guarantee.**
 §12.2 ended with the suggestion that richer descriptors might make the
 re-weighted guarantee work. The re-weighting was repeated with the
@@ -895,11 +931,115 @@ and the predicted flood area relative to the true area.
   price: about 65% more false alarms (3.5% vs. 2.2%) and a flood area
   overestimated by 27%.
 - **Under a genuine regional shift there is no free correction.** Either
-  some chips in the new region are labelled for calibration (§12.2:
-  ~23 labelled chips met the target in 74% of splits for Prithvi and 34%
-  for the U-Net), or the guarantee is withheld. The covariates' value
-  here is as a **shift detector**: an AUROC of 0.99 is a clear warning that
-  guarantees calibrated elsewhere should not be trusted in this region.
+  enough chips in the new region are labelled for calibration — §12.6
+  shows that the ~23 available here are not enough — or the guarantee is
+  withheld. The covariates' value here is as a **shift detector**: an
+  AUROC of 0.99 is a clear warning that guarantees calibrated elsewhere
+  should not be trusted in this region.
+
+### 12.6 How many labelled chips from the new region does the guarantee need? (flood mapping)
+
+If re-weighting cannot carry a guarantee into a new region, the remaining
+option is to label some of that region's chips. Over 50 random splits, the
+West African test chips were divided into a fixed evaluation half and a
+pool from which n chips were treated as labelled. Two strategies were
+compared: calibrating on those n chips alone (**in-region**), and on the
+other continents' chips plus the n chips (**pooled**). Only chips containing
+flood water inform the missed-flood guarantee — about 60% of the African
+chips — so their number is given in brackets.
+
+| Missed-flood rate (share of splits meeting ≤ 0.20; share with no certifiable threshold) | n = 0 | n = 4 (~2 with water) | n = 10 (~6) | n = 15 (~9) | n = 23 (~14) |
+|---|---|---|---|---|---|
+| Prithvi, pooled | 0.286 (4%; 0%) | 0.291 (6%; 0%) | 0.283 (6%; 0%) | 0.281 (6%; 0%) | 0.275 (14%; 0%) |
+| Prithvi, in-region | — | 0.147 (94%; 100%) | 0.152 (92%; 96%) | 0.163 (84%; 88%) | 0.166 (82%; 80%) |
+| U-Net, pooled | 0.290 (0%; 0%) | 0.275 (10%; 0%) | 0.270 (10%; 0%) | 0.272 (10%; 0%) | 0.268 (10%; 0%) |
+| U-Net, in-region | — | 0.213 (34%; 100%) | 0.214 (34%; 98%) | 0.217 (32%; 90%) | 0.216 (32%; 90%) |
+
+- **Adding a few local chips to a large foreign calibration set does
+  almost nothing.** Pooled with ~36 chips from other continents, even 23
+  African chips lower the missed-flood rate only from 0.29 to 0.27–0.28;
+  the foreign chips dominate the threshold.
+- **Calibrating on local chips alone looks successful but, for the most
+  part, is not certified.** In 80–100% of splits no threshold satisfied the
+  method's finite-sample condition and the calculation fell back to the most
+  permissive threshold (0.10), exactly as with covariate re-weighting
+  (§12.5). The low missed-flood rates are those of that fallback threshold.
+- **Why: the target is at the edge of what these models can achieve in
+  this region.** With n calibration chips containing water and an average
+  missed-flood rate f on them, a threshold can only be certified if
+  (n·f + 1)/(n + 1) ≤ 0.20, i.e. n ≥ 0.8 / (0.20 − f). Even at the most
+  permissive threshold, Prithvi misses ~15% of West African flood pixels
+  per chip, which requires **at least ~16 water-containing calibration
+  chips** — more in practice, since f varies from chip to chip — whereas
+  this test region offers about 14. The U-Net misses ~21% even at that
+  threshold, so **no number of labelled chips** can certify a 20% target
+  for it here; only a looser target (or a better model) can.
+- **This revises the in-region results of §11.3 and §12.2**, which were
+  obtained the same way: the in-region "restoration" of the guarantee for
+  Prithvi (0.17, target met in 74% of splits) was largely the fallback
+  threshold, not a certified one.
+
+The practical reading: a pixel-level 20% missed-flood guarantee for a new
+region needs a few dozen labelled flood-affected chips from it, or a
+model that misses clearly fewer than 20% of flood pixels there. With
+less, the honest output is no guarantee.
+
+### 12.7 Correcting the burn-scar probability bias
+
+§12.1 found the burn-scar model's probabilities biased low and showed that
+temperature scaling, which can only stretch or compress the probabilities,
+cannot correct this. Three alternatives were fitted on the validation
+split only and evaluated on the test split:
+
+- **Platt scaling**: a straight-line correction of the log-odds — it can
+  both shift and stretch the probabilities.
+- **Isotonic regression**: any monotone remapping of the probabilities.
+- **Area-matching threshold**: the probabilities are left unchanged, but
+  the decision threshold is set where the predicted burned area on the
+  validation chips equals the true area (0.27 instead of 0.5).
+
+Two area estimates are compared: counting pixels above the threshold, and
+summing the probabilities (the *expected* burned area, which is unbiased
+when the probabilities are calibrated). For area totals, the 50 random
+halves of §12.2 were reused, with a 90% district block-bootstrap interval
+on each half's total.
+
+| Burn scars, test split | Uncalibrated | Platt | Isotonic | Area-matching threshold |
+|---|---|---|---|---|
+| Calibration error, uncertain pixels (all pixels) | 0.108 (0.025) | 0.029 (0.006) | **0.012 (0.005)** | — |
+| Pooled F1 | 0.761 | 0.814 | 0.814 | **0.820** |
+| Mean per-chip F1 | 0.650 | 0.732 | 0.732 | **0.744** |
+| Mapped area / true area (pixels above threshold) | 0.69 | 0.88 | 0.88 | **1.01** |
+| Expected area / true area (sum of probabilities) | 0.88 | **1.02** | **1.02** | — |
+| Area-total interval contains the truth (thresholded) | 12% | 100% | 100% | 100% |
+
+- **The bias is a shift, and a shift-capable correction removes it.** The
+  fitted Platt correction raises the log-odds by 0.90 and stretches them
+  by a factor of 1.35; temperature scaling has no shift term, which is why
+  it failed in §12.1. Isotonic regression goes further, cutting the
+  calibration error on uncertain pixels by a factor of nine.
+- **Better probabilities make better maps.** F1 rises from 0.76 to 0.81
+  and the mapped area from 69% to 88% of the true area, with no
+  retraining. Summing the recalibrated probabilities estimates the total
+  burned area to within 2–3%.
+- **The simplest fix is best for mapping.** Lowering the decision
+  threshold to 0.27 (chosen on validation data) gives the highest F1
+  (0.82) and maps 101% of the true area. For the area totals of §11.2,
+  either this threshold or the recalibrated expected area removes the
+  under-prediction. (The block-bootstrap interval is wide enough to
+  contain totals biased by ~11%, so its containment rate is a weak test;
+  the area ratios are the informative comparison.)
+- **The failure labels shift too.** With mean per-chip F1 rising from
+  0.65 to 0.73, fewer chips fall below the failure threshold of 0.6; the
+  failure-prediction results of §7 and §12.3 describe the uncorrected
+  model and would need to be recomputed for a recalibrated one.
+- **For the flood models, the same corrections do not transfer.** Fitted
+  on chips from other continents, they leave Prithvi's already good
+  calibration unchanged or worse (uncertain-pixel error 0.014 → 0.044 with
+  Platt, 0.013 with isotonic) and worsen the U-Net's (0.051 → 0.087–0.098),
+  with F1 unchanged; the area-matching thresholds come out at 0.48–0.50.
+  As with temperature scaling (§12.1), post-hoc recalibration needs
+  calibration data from the same distribution as the target.
 
 ## 13. Deviations from the Original Study
 
@@ -1129,6 +1269,19 @@ cross-checked against an official reference implementation.
   rank-transformed over calibration and target chips together. When no
   threshold can be certified, the most permissive threshold on the grid is
   used and the event is counted (§12.5).
+- **The threshold grid for conformal risk control stops at 0.10** (17
+  values from 0.9 down to 0.1). The textbook fallback when no threshold
+  can be certified is to flag every pixel as flooded, which trivially
+  guarantees no missed floods but is useless; stopping at 0.10 instead
+  makes the fallback an uncertified but usable threshold. §12.5–12.6 report
+  how often it was reached; results in §11.3 and §12.2 were computed the
+  same way.
+- **Labelled-target experiment (§12.6)**: the labelled chips are drawn at
+  random from the region, not chosen by an annotator; a deliberate choice
+  (e.g. of chips certain to contain water) would need fewer labels.
+- **Recalibration (§12.7)** was fitted on up to 2 million randomly sampled
+  validation pixels; the area-matching threshold was searched in steps of
+  0.01. All three corrections are global (one mapping for all chips).
 
 ### Net effect
 
@@ -1141,8 +1294,10 @@ given comparison was computed under the exact same conditions. §12 tests
 how far they hold up: fused-versus-random holds everywhere, fused-versus-best-single
 holds for burn scars, the cross-model gap in §10 does not survive
 training-seed variation, several single-split conformal figures were
-revised, and adding the missing covariate signal (§12.5) changed the
-fused results only marginally. **Comparing
+revised (including the in-region flood guarantee, which with the few
+labelled chips available could mostly not be certified, §12.6), and adding
+the missing covariate signal (§12.5) changed the fused results only
+marginally. **Comparing
 the absolute numbers to the original paper's published results is not
 meaningful** — the two experiments differ in signal completeness,
 reference-set scale, training protocol, data split, and evaluation scope.
@@ -1151,22 +1306,21 @@ reference-set scale, training protocol, data split, and evaluation scope.
 
 In rough order of priority, given what §12 established:
 
-- **Make the missed-flood guarantee hold under geographic shift.**
-  Re-weighting cannot fix it: output descriptors see too little of the
-  shift and covariates see too much (§12.2, §12.5). The realistic routes
-  are a small amount of labelled target-region calibration data — how few
-  labelled chips suffice is the useful question — and reporting "no
-  guarantee" explicitly when the shift detector of §12.5 fires. Check
-  coverage on flood pixels specifically rather than all pixels.
-- **Use the covariates where they helped**: as a compact summary in the
-  burn-scar fusion, and as a region-level shift detector (§12.5); test
-  multivariate rather than per-covariate rarity (e.g. distance in the
-  joint covariate space), which the West African case shows is what
-  matters.
-- **Fix the burn-scar model's probability bias** (§12.1) — e.g. a
-  recalibration that can shift, not only scale, the probabilities, or a
-  lower decision threshold — and re-check the area totals of §11.2, which
-  it directly causes.
+- **Missed-flood guarantees in a new region.** Re-weighting cannot carry
+  them across the shift (§12.2, §12.5), and the ~14 flood-containing
+  labelled chips available here are too few to certify a 20% target
+  (§12.6). Next: label more flood chips in the target region (and choose
+  them deliberately rather than at random), use a target the model can
+  actually reach there, or guarantee a coarser quantity (flooded area per
+  district) instead of every pixel. In deployment, report "no guarantee"
+  explicitly when the region-level shift detector (§12.5) fires.
+- **Adopt the burn-scar recalibration** (§12.7) — isotonic recalibration or
+  the 0.27 threshold — and recompute the failure-prediction results of §7
+  and §12.3 for the corrected model, whose failures differ.
+- **Use the covariates where they helped**: the two-number summary in the
+  burn-scar fusion, and covariate-based region-level shift detection
+  (§12.5). Per-covariate and joint rarity are not chip-level failure
+  predictors here.
 - **Treat the reference labels as uncertain** (§12.4): evaluate against
   both labellings, or a consensus with an explicit "ambiguous" class, and
   test whether failure predictors trained on one reference transfer to the
