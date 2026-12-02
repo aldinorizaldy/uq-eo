@@ -43,3 +43,33 @@ def test_labelled_target_curve_runs_and_reports_impossibility_below_four_chips()
     assert set(res["pooled"]) == {"0", "2", "6"}
     # With 2 calibration chips, B/(n+1) = 1/3 > alpha: never certifiable.
     assert res["in_region"]["2"]["fraction_no_certifiable_threshold"] == 1.0
+
+
+def _burn_split(n, seed):
+    rng = np.random.default_rng(seed)
+    logits = rng.normal(size=(3, n, 2, 8, 8)).astype(np.float32)
+    probs = np.exp(logits) / np.exp(logits).sum(axis=2, keepdims=True)
+    return {
+        "probs": probs,
+        "mask": rng.integers(-1, 2, size=(n, 8, 8)).astype(np.int64),
+        "chip_id": np.array([f"c{seed}_{i}" for i in range(n)]),
+        "embeddings": rng.normal(size=(n, 8)).astype(np.float32),
+    }
+
+
+def test_recalibrated_failure_evaluation_runs_all_variants():
+    from scripts.evaluate_recalibrated_failures import VARIANTS, evaluate_run, per_chip_f1, remap_members
+
+    splits = {"train": _burn_split(40, 0), "val": _burn_split(15, 1), "test": _burn_split(20, 2)}
+    res = evaluate_run(splits)
+    for v in VARIANTS:
+        assert 0.0 <= res[v]["test_failure_rate"] <= 1.0
+        assert np.isfinite(res[v]["fused"]["aurc"])
+    assert res["uncalibrated"]["decision_threshold"] == 0.5
+    # Remapping keeps the two classes summing to one.
+    out = remap_members(splits["test"]["probs"], lambda p: p**2)
+    np.testing.assert_allclose(out.sum(axis=2), 1.0, rtol=1e-6)
+    # F1: one chip, 2 TP, 1 FP, 1 FN -> 4/6.
+    prob = np.array([[[0.9, 0.9, 0.9, 0.1]]])
+    mask = np.array([[[1, 1, 0, 1]]])
+    assert per_chip_f1(prob, mask, 0.5)[0] == pytest.approx(4 / 6)

@@ -36,8 +36,9 @@ def load_cache(path: str) -> dict:
     return {key: data[key] for key in data.files}
 
 
-def compute_l2_signals(probs: np.ndarray) -> dict:
-    """Same as scripts/evaluate_burn_scars.py's compute_l2_signals."""
+def compute_l2_signals(probs: np.ndarray, roi_threshold: float = ROI_PROB_THRESHOLD) -> dict:
+    """Same as scripts/evaluate_burn_scars.py's compute_l2_signals; the region of
+    interest is the pixels whose mean event probability is >= roi_threshold."""
     member_probs = np.moveaxis(probs, 2, -1)  # (n_members, n_samples, H, W, n_classes)
     n_samples = member_probs.shape[1]
 
@@ -49,8 +50,8 @@ def compute_l2_signals(probs: np.ndarray) -> dict:
         pred_entropy = predictive_entropy(mean_probs)
         mi = mutual_information(chip_member_probs)
         event_prob = mean_probs[..., -1]
-        roi_entropy[i] = roi_average(pred_entropy, event_prob, ROI_PROB_THRESHOLD)
-        roi_mi[i] = roi_average(mi, event_prob, ROI_PROB_THRESHOLD)
+        roi_entropy[i] = roi_average(pred_entropy, event_prob, roi_threshold)
+        roi_mi[i] = roi_average(mi, event_prob, roi_threshold)
 
     return {
         "roi_entropy": np.nan_to_num(roi_entropy, nan=0.0),
@@ -103,12 +104,12 @@ def common_valid_test_chips(cache_dirs: list) -> set:
     return common or set()
 
 
-def model_signals(train: dict, val: dict, test: dict) -> dict:
+def model_signals(train: dict, val: dict, test: dict, roi_threshold: float = ROI_PROB_THRESHOLD) -> dict:
     """{split: {signal_name: (n_chips,)}} of the model-derived U_T (and, when the
     cache has embeddings, U_E) signals. Separated from fusion so callers can add
     further signal groups (e.g. U_I covariates) without recomputing these."""
     splits = {"train": train, "val": val, "test": test}
-    signals = {name: compute_l2_signals(split["probs"]) for name, split in splits.items()}
+    signals = {name: compute_l2_signals(split["probs"], roi_threshold) for name, split in splits.items()}
     if "embeddings" in train:
         reference_embeddings = train["embeddings"]
         for name, split in splits.items():
