@@ -727,6 +727,9 @@ Burn-scar Risk@0.5 over the five seeds is 0.055 ± 0.026, against
 - **For burn scars, fusion is reliably better than any single signal**: in
   all five seeds, and with a confidence interval that excludes zero. This
   is now the best-supported result in the report.
+  *Qualified in §12.7: after recalibrating the model's probabilities,
+  predictive entropy alone nearly matches the fused score, and the
+  interval of the difference includes zero.*
 - **For floods, fusion is better on average but not demonstrably so.** It
   beat the best single signal in all five U-Net seeds, but on 45 test
   chips the confidence intervals of the difference include zero for both
@@ -1032,7 +1035,7 @@ on each half's total.
 - **The failure labels shift too.** With mean per-chip F1 rising from
   0.65 to 0.73, fewer chips fall below the failure threshold of 0.6; the
   failure-prediction results of §7 and §12.3 describe the uncorrected
-  model and would need to be recomputed for a recalibrated one.
+  model and are recomputed for the corrected one below.
 - **For the flood models, the same corrections do not transfer.** Fitted
   on chips from other continents, they leave Prithvi's already good
   calibration unchanged or worse (uncertain-pixel error 0.014 → 0.044 with
@@ -1040,6 +1043,44 @@ on each half's total.
   with F1 unchanged; the area-matching thresholds come out at 0.48–0.50.
   As with temperature scaling (§12.1), post-hoc recalibration needs
   calibration data from the same distribution as the target.
+
+**Failure prediction for the corrected burn-scar model.** The evaluation of
+§7 and §12.3 was repeated for each corrected version, for all five training
+seeds: each run's correction is fitted on its own validation pixels and
+applied to every ensemble member's probabilities. Per-chip F1 and failure
+labels, the uncertainty signals and the fusion are then all recomputed. For
+the threshold version, the uncertainty signals use the same threshold to
+define the region of interest. Because the share of failing chips differs
+between versions, each is compared with its own random baseline.
+
+| Burn scars, mean over 5 seeds | Uncalibrated | Platt | Isotonic | Area-matching threshold |
+|---|---|---|---|---|
+| Mean per-chip F1 (test) | 0.67 | 0.71 | 0.71 | **0.73** |
+| Share of failing chips | 26% | 20% | 20% | **18%** |
+| Fused AURC (random) | 0.094 (0.259) | 0.076 (0.197) | **0.059** (0.197) | 0.071 (0.182) |
+| Fused AURC as a share of random | 0.37 | 0.37 | **0.30** | 0.39 |
+| Risk@0.5 | 0.055 | 0.056 | **0.029** | 0.047 |
+| Seeds in which fused beats the best single signal | 5 of 5 | 5 of 5 | 5 of 5 | 3 of 5 |
+| Original run: fused − best single, 95% CI | **−0.118 [−0.184, −0.042]** | −0.007 [−0.062, 0.041] | −0.030 [−0.092, 0.025] | 0.000 [−0.010, 0.009] |
+| Original run: fused − random, 95% CI | **−0.197 [−0.232, −0.161]** | **−0.120 [−0.156, −0.088]** | **−0.128 [−0.165, −0.094]** | **−0.100 [−0.128, −0.072]** |
+
+- **The corrected model fails less, and its failures are predicted at
+  least as well.** With isotonic recalibration a fifth fewer chips fail,
+  and the fused score's AURC falls to 30% of the random value (from 37%).
+  Among the half of chips it judges most reliable, about 3% fail (Risk@0.5
+  0.029, against 0.055 before). Fused-versus-random remains clearly
+  significant in every version.
+- **But fusion's advantage over the best single signal largely
+  disappears.** Recalibration makes predictive entropy itself a far better
+  failure signal: on the original run its AURC drops from 0.21 to 0.08–0.09.
+  Fusion still edges it out in every seed for Platt and isotonic, but by
+  little, and the bootstrap intervals include zero; with the threshold
+  correction the two are tied. Part of what fusion contributed for the
+  uncorrected model was compensating for poorly calibrated probabilities.
+- **This qualifies the strongest claim of §12.3** ("for burn scars, fusion
+  is reliably better than any single signal"). It holds for the model as
+  trained; for a well-calibrated model, a single, label-free signal —
+  predictive entropy in the predicted burned area — does nearly as well.
 
 ## 13. Deviations from the Original Study
 
@@ -1292,7 +1333,8 @@ split vs. Mondrian vs. localized vs. conformal-fusion calibration (§9,
 methodologically sound and directly meaningful**, since every row in a
 given comparison was computed under the exact same conditions. §12 tests
 how far they hold up: fused-versus-random holds everywhere, fused-versus-best-single
-holds for burn scars, the cross-model gap in §10 does not survive
+holds for burn scars as trained (but not clearly once its probabilities are
+recalibrated, §12.7), the cross-model gap in §10 does not survive
 training-seed variation, several single-split conformal figures were
 revised (including the in-region flood guarantee, which with the few
 labelled chips available could mostly not be certified, §12.6), and adding
@@ -1314,9 +1356,12 @@ In rough order of priority, given what §12 established:
   actually reach there, or guarantee a coarser quantity (flooded area per
   district) instead of every pixel. In deployment, report "no guarantee"
   explicitly when the region-level shift detector (§12.5) fires.
-- **Adopt the burn-scar recalibration** (§12.7) — isotonic recalibration or
-  the 0.27 threshold — and recompute the failure-prediction results of §7
-  and §12.3 for the corrected model, whose failures differ.
+- **Adopt the burn-scar recalibration** (§12.7): isotonic recalibration
+  gives the best-calibrated probabilities and the best failure prediction,
+  the 0.27 threshold the best map. Check whether the fusion still earns its
+  complexity over predictive entropy alone for well-calibrated models
+  (§12.7), and whether the flood models behave the same once calibration
+  data from the target region exist.
 - **Use the covariates where they helped**: the two-number summary in the
   burn-scar fusion, and covariate-based region-level shift detection
   (§12.5). Per-covariate and joint rarity are not chip-level failure
