@@ -9,9 +9,10 @@ area-total uncertainty, guarantees under geographic shift, robustness to
 sensor noise, and a per-experiment "Uncertainty Card" summary (§11). §12
 then tests how robust these results are — to training randomness,
 test-set sampling, the choice of calibration split, spatial correlation —
-and examines two further sources of uncertainty: the calibration of the
-models' probabilities and the uncertainty of the reference labels
-themselves.
+and examines further sources of uncertainty: the calibration of the
+models' probabilities, the uncertainty of the reference labels
+themselves, and the original method's input-level signal from
+geophysical covariates (terrain and hydrology).
 
 ## 1. Objective
 
@@ -105,6 +106,8 @@ geophysical covariates (elevation, land cover, hydrological attributes)
 against the pretraining distribution — requires auxiliary geospatial
 datasets (Copernicus DEM, HydroATLAS) that have not yet been sourced.
 Results below reflect the two signal families above only.
+*Update: this signal was added later and is evaluated in §12.5; §5–11
+are unchanged and still use the two families above.*
 
 ## 5. Signal Fusion
 
@@ -676,6 +679,11 @@ materially.
   visible in them. Shift correction is only as good as the descriptors
   that detect the shift; richer ones (embeddings, the input covariates of
   §4.3) are the natural next attempt.
+  *Correction (§12.5): in 22% of the U-Net splits no threshold could be
+  certified and the most permissive one was used, so part of this U-Net
+  improvement comes from that fallback rather than from re-weighting.
+  Covariate descriptors, tried in §12.5, separate the regions too well for
+  re-weighting to work at all.*
 
 ### 12.3 How much do the failure-prediction results depend on chance?
 
@@ -777,6 +785,122 @@ fifth of the chips differ on more than 5% of their pixels.
   the "errors" counted against the models in §10 are pixels where the
   reference itself is unreliable.
 
+### 12.5 Does a chip's geophysical setting add information? (input-level covariates)
+
+The original framework has a third family of uncertainty signals, absent
+from §5–11 (§4.3): is the sample from an unusual *geophysical setting*,
+judged from auxiliary data rather than from the image or the model? Each
+chip was described by 20 covariates:
+
+- **6 terrain descriptors** from the Copernicus 30 m digital elevation
+  model (GLO-30) over the chip's footprint: mean elevation, elevation
+  standard deviation, relief (5th–95th percentile range), mean slope,
+  90th-percentile slope, and the share of nearly flat terrain (< 2°).
+- **14 hydro-environmental attributes** of the HydroATLAS level-12 river
+  basin containing the chip centre: land-surface runoff, long-term maximum
+  inundation extent, lake share, groundwater-table depth, precipitation,
+  air temperature, aridity, snow-cover extent, forest, cropland, pasture
+  and wetland extent, and soil clay and sand content.
+
+Each covariate is converted to a percentile rank against the training
+chips — the same stand-in for the pretraining data used for the
+embedding signal (§4.1, §13.2) — and the signal is how far that rank lies
+from the median (0 = typical setting, 1 = beyond every training chip). The
+mean over covariates summarises it. A separate **spatial-rarity** signal
+measures how far a chip lies from the training locations (a density of
+training-chip locations with a ~100 km smoothing scale). The fusion was
+refitted with four signal sets and evaluated as in §7 and §10, for the
+five training seeds of §12.3 (burn scars, flood U-Net) and the single
+Prithvi model.
+
+| Fused AURC (lower is better) | Burn scars, mean of 5 seeds | Floods: U-Net, mean of 5 seeds | Floods: Prithvi |
+|---|---|---|---|
+| Model-derived signals only (as §7, §10) | 0.094 | 0.148 | 0.246 |
+| + covariate summary (mean rarity, spatial rarity) | **0.090** | 0.159 | 0.261 |
+| + all 22 covariate signals | 0.103 | 0.167 | 0.261 |
+| Covariate signals only | 0.160 | 0.338 | 0.255 |
+| Random (original run) | 0.302 | 0.345 | 0.389 |
+| Seeds in which adding the summary helps | 5 of 5 | 2 of 5 | — |
+
+Flood rows use the 46 test chips valid for both models' original runs,
+one more than §12.3, which also required validity in every U-Net seed;
+hence 0.148 here vs. 0.143 there.
+
+- **For burn scars, the setting predicts failure, but adds little to the
+  model's own uncertainty.** The covariates alone identify failing chips
+  far better than chance (0.16 vs. 0.30), led by land-surface runoff
+  (0.15 by itself) and aridity: failures cluster in particular
+  hydro-climatic settings. Most of that information is already carried by
+  the model's own uncertainty. Adding the two-number summary lowers the
+  AURC in every seed, consistently but only slightly (by 0.004 on average;
+  original run 95% interval [−0.006, 0.000]).
+- **Feeding all covariates individually makes the fusion worse**
+  (0.103 for burn scars, 0.167 for floods). With a few hundred training
+  chips, two dozen extra candidate signals let the tree fit chance
+  patterns; the compact summary is the safer form.
+- **For floods the covariates do not help.** Adding them leaves the U-Net
+  worse in three of five seeds and Prithvi slightly worse. With 46 test
+  chips, the apparent parity of covariates-only and model-derived signals
+  for Prithvi (0.255 vs. 0.246) is well inside the uncertainty (95%
+  interval of the difference −0.08 to +0.11).
+- **Rarity on individual covariates misses a regional shift.** The
+  held-out West African chips are *not* unusual on any single covariate:
+  their mean rarity (0.46) is slightly below that of the training chips
+  (0.49), since warm, flat lowland floodplains also occur on the training
+  continents. Yet a classifier using all covariates jointly tells them
+  apart from the calibration chips almost perfectly (cross-validated
+  AUROC 0.99, against 0.51 and 0.66 for the model-output descriptors of
+  §12.2). Spatial rarity, conversely, is maximal and identical for every
+  African chip: it flags the whole region as unfamiliar but cannot rank
+  chips within it. A per-covariate percentile score is designed to catch
+  individual outlying samples, not a coherent new region whose every
+  attribute lies within the familiar range.
+
+**The covariates as shift descriptors for the missed-flood guarantee.**
+§12.2 ended with the suggestion that richer descriptors might make the
+re-weighted guarantee work. The re-weighting was repeated with the
+covariates (rank-transformed) in place of, and in addition to, the
+model-output descriptors, over the same 50 splits. A **placebo** was added
+that keeps the same set of weights but assigns them to calibration chips at
+random: it has the same effective sample size but no link between a chip's
+weight and its resemblance to West Africa. Two costs are reported
+alongside the missed-flood rate: the false-alarm rate on non-flood pixels,
+and the predicted flood area relative to the true area.
+
+| Missed-flood rate (share of splits meeting ≤ 0.20); false-alarm rate; predicted / true area | Prithvi | U-Net |
+|---|---|---|
+| Calibrated elsewhere, unweighted | 0.286 (4%); 2.2%; 1.12 | 0.290 (0%); 1.6%; 1.05 |
+| Re-weighted on model-output descriptors (§12.2) | 0.298 (2%); 2.0%; 1.11 | 0.246 (16%); 2.1%; 1.11 |
+| Re-weighted on covariates (alone or with output descriptors) | 0.147 (94%); 3.5%; 1.27 | 0.213 (34%); 2.8%; 1.19 |
+| Placebo: same weights, randomly reassigned | identical to the row above | identical to the row above |
+| Splits with no certifiable threshold (covariates / output descriptors) | 100% / 0% | 100% / 22% |
+
+- **The apparent success is not re-weighting.** Because the covariates
+  separate the two regions almost perfectly, the African chips receive the
+  largest weight allowed and almost no calibration chip resembles them.
+  The method's finite-sample correction, which reserves room for the worst
+  possible outcome at the target, then exceeds the 20% budget on its own,
+  so no threshold can be certified in any split. The calculation falls back
+  to the most permissive threshold available (0.10). The placebo produces
+  exactly the same numbers, confirming that the lower missed-flood rate
+  comes from this fallback and not from emphasising the right calibration
+  chips. The same fallback occurred in 22% of the U-Net splits with
+  output descriptors, so part of the U-Net improvement reported in §12.2
+  has the same origin.
+- **Read correctly, the method behaves as it should.** It detects that
+  the calibration data say nothing about the target region and declines to
+  certify; the honest output is "no guarantee available here", not a
+  threshold. The fallback threshold happens to meet the 20% target for
+  Prithvi, but as an empirical observation, not a guarantee, and at a
+  price: about 65% more false alarms (3.5% vs. 2.2%) and a flood area
+  overestimated by 27%.
+- **Under a genuine regional shift there is no free correction.** Either
+  some chips in the new region are labelled for calibration (§12.2:
+  ~23 labelled chips met the target in 74% of splits for Prithvi and 34%
+  for the U-Net), or the guarantee is withheld. The covariates' value
+  here is as a **shift detector**: an AUROC of 0.99 is a clear warning that
+  guarantees calibrated elsewhere should not be trusted in this region.
+
 ## 13. Deviations from the Original Study
 
 This reproduction differs from the original SHRUG-FM study in several
@@ -792,7 +916,10 @@ published results.**
   input-level covariate signal (geophysical percentile ranks against the
   pretraining distribution) is entirely absent (§4.3). The fused result
   here likely understates what the full three-signal method would
-  achieve.
+  achieve. *Update (§12.5): added afterwards with 20 of the paper's 21
+  covariates; it improved the burn-scar fusion only slightly and the flood
+  fusion not at all, so this omission does not explain the gap to the
+  paper's numbers.*
 - **No threshold sweep.** The original method evaluates the
   predictive-uncertainty signal at several region-of-interest thresholds
   (from 0.5 down to 0.05) and can use several as separate features. Only
@@ -989,6 +1116,19 @@ cross-checked against an official reference implementation.
   and come from a different sensor, possibly days apart; their
   disagreement with the hand labels bounds reference uncertainty from
   below rather than measuring hand-label error.
+- **Covariates (§12.5).** 20 of the paper's 21 covariates: the original
+  study's exact list was not available, so a comparable set was chosen;
+  population density was not found under the expected name in the
+  HydroATLAS release used and was dropped. Terrain is summarised over the
+  chip footprint from the 1-arcsecond DEM; basin attributes are those of the
+  level-12 basin containing the chip centre (the nearest basin for a few
+  coastal chips whose centre lies offshore). Covariate ranks are taken
+  against this task's training chips, not the pretraining data (§13.2),
+  and turned into a two-sided rarity score; the spatial-rarity smoothing
+  scale (1°) was not tuned. For re-weighting, covariates were
+  rank-transformed over calibration and target chips together. When no
+  threshold can be certified, the most permissive threshold on the grid is
+  used and the event is counted (§12.5).
 
 ### Net effect
 
@@ -1000,8 +1140,9 @@ methodologically sound and directly meaningful**, since every row in a
 given comparison was computed under the exact same conditions. §12 tests
 how far they hold up: fused-versus-random holds everywhere, fused-versus-best-single
 holds for burn scars, the cross-model gap in §10 does not survive
-training-seed variation, and several single-split conformal figures were
-revised. **Comparing
+training-seed variation, several single-split conformal figures were
+revised, and adding the missing covariate signal (§12.5) changed the
+fused results only marginally. **Comparing
 the absolute numbers to the original paper's published results is not
 meaningful** — the two experiments differ in signal completeness,
 reference-set scale, training protocol, data split, and evaluation scope.
@@ -1010,15 +1151,18 @@ reference-set scale, training protocol, data split, and evaluation scope.
 
 In rough order of priority, given what §12 established:
 
-- **Add the input-covariate signal** (terrain elevation and slope,
-  hydrological attributes; §4.3) — the one signal family of the original
-  method still missing, and a candidate for the richer shift descriptors
-  that the re-weighted guarantee needs (§12.2).
 - **Make the missed-flood guarantee hold under geographic shift.**
-  Re-weighting on label-free output descriptors was not enough (§12.2);
-  try embedding- or covariate-based weights, a small amount of labelled
-  target-region calibration data, and check coverage on flood pixels
-  specifically rather than all pixels.
+  Re-weighting cannot fix it: output descriptors see too little of the
+  shift and covariates see too much (§12.2, §12.5). The realistic routes
+  are a small amount of labelled target-region calibration data — how few
+  labelled chips suffice is the useful question — and reporting "no
+  guarantee" explicitly when the shift detector of §12.5 fires. Check
+  coverage on flood pixels specifically rather than all pixels.
+- **Use the covariates where they helped**: as a compact summary in the
+  burn-scar fusion, and as a region-level shift detector (§12.5); test
+  multivariate rather than per-covariate rarity (e.g. distance in the
+  joint covariate space), which the West African case shows is what
+  matters.
 - **Fix the burn-scar model's probability bias** (§12.1) — e.g. a
   recalibration that can shift, not only scale, the probabilities, or a
   lower decision threshold — and re-check the area totals of §11.2, which
